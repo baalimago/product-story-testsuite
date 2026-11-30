@@ -1,10 +1,11 @@
 module github.com/baalimago/product-story-testsuite
 
-go 1.25
+go 1.27
 
 require github.com/getkin/kin-openapi v0.153.0
 
 require (
+	github.com/baalimago/go_away_boilerplate v1.33.17 // indirect
 	github.com/go-openapi/jsonpointer v0.22.5 // indirect
 	github.com/go-openapi/swag/jsonname v0.25.5 // indirect
 	github.com/gorilla/mux v1.8.0 // indirect
