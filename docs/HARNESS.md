@@ -162,7 +162,9 @@ results/<run-id>/
 
 ## Decisions needed
 
-- **D1. Feedback from hidden tests.** (a) Blind: the agent only gets the
+- **D1. Feedback from hidden tests.** Decided in principle: failures are
+  passed back to the agent, as the grouped report from `psts`. Round limit
+  still open. Original options: (a) Blind: the agent only gets the
   spec and grading happens after. (b) Blind first, then up to N feedback
   rounds where it gets the failing test names and messages, like a QA bug
   report, and each round is metered. (c) A `check` tool it can call any
@@ -170,6 +172,6 @@ results/<run-id>/
 - **D2. What happens after a failed step.** Continue the story with a broken
   implementation (measures recovery), or stop the run there. Proposal:
   continue, and score each step separately.
-- **D3. Orchestrator language.** Python stdlib like bbb (reuse `cgroup.py`,
-  adapter pattern), or Go. Proposal: Python, for reuse.
+- **D3. Orchestrator language.** Decided: Go. Tests, benchmarks (vegeta
+  instead of k6) and the harness are one Go module. See `docs/TESTS.md`.
 - **D4. Runtime.** Docker first, `runsc` as an option. Proposal: yes.

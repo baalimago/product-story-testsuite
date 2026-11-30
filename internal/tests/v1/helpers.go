@@ -1,0 +1,182 @@
+// Package v1 holds the hidden tests for the 1.x line of the Kennel API.
+package v1
+
+import (
+	"fmt"
+	"net/url"
+	"sync/atomic"
+	"time"
+
+	"github.com/baalimago/product-story-testsuite/internal/suite"
+)
+
+type obj = map[string]any
+
+var seq atomic.Int64
+
+// uniq makes names unique per run so tests can find their own data even
+// though the service keeps state across tests.
+func uniq(prefix string) string {
+	return fmt.Sprintf("%s-%d-%d", prefix, time.Now().UnixNano()%1_000_000, seq.Add(1))
+}
+
+func today() time.Time { return time.Now().UTC().Truncate(24 * time.Hour) }
+
+func date(t time.Time) string { return t.Format("2006-01-02") }
+
+// dogInput is a valid request body; overrides replace or add fields, and a
+// nil override value removes the field.
+func dogInput(overrides obj) obj {
+	in := obj{
+		"name":     uniq("Rex"),
+		"breed":    "Beagle",
+		"sex":      "male",
+		"neutered": true,
+		"owner":    obj{"name": "Ada Lovelace", "phone": "+358 40 1234567"},
+	}
+	for k, v := range overrides {
+		if v == nil {
+			delete(in, k)
+		} else {
+			in[k] = v
+		}
+	}
+	return in
+}
+
+// createDog registers a dog and returns the response body.
+func createDog(t *suite.T, overrides obj) obj {
+	r := t.Do("POST", "/dogs", dogInput(overrides))
+	t.Status(r, 201)
+	d := r.Obj(t)
+	if _, ok := d["id"].(string); !ok {
+		t.Fatalf(r, "created dog has a string `id`", "a string id", fmt.Sprint(d["id"]))
+	}
+	return d
+}
+
+func dogPath(id any) string { return "/dogs/" + url.PathEscape(fmt.Sprint(id)) }
+
+// vaccinate gives a dog every vaccine 1.1.0 requires, valid for a year.
+// Before 1.1.0 it does nothing.
+func vaccinate(t *suite.T, id any) {
+	if t.Version().Before("1.1.0") {
+		return
+	}
+	for _, typ := range []string{"rabies", "dhpp", "bordetella"} {
+		addVaccination(t, id, typ, today().AddDate(0, -1, 0), today().AddDate(1, 0, 0))
+	}
+}
+
+func addVaccination(t *suite.T, id any, typ string, administered, expires time.Time) obj {
+	r := t.Do("POST", dogPath(id)+"/vaccinations", obj{
+		"type":            typ,
+		"administered_on": date(administered),
+		"expires_on":      date(expires),
+	})
+	t.Status(r, 201)
+	return r.Obj(t)
+}
+
+// readyDog registers a dog that is allowed to check in at this version.
+func readyDog(t *suite.T, overrides obj) obj {
+	d := createDog(t, overrides)
+	vaccinate(t, d["id"])
+	return d
+}
+
+func checkIn(t *suite.T, id any, body any) obj {
+	r := t.Do("POST", dogPath(id)+"/check-in", body)
+	t.Status(r, 201)
+	return r.Obj(t)
+}
+
+func checkOut(t *suite.T, id any) obj {
+	r := t.Do("POST", dogPath(id)+"/check-out", nil)
+	t.Status(r, 200)
+	return r.Obj(t)
+}
+
+func getDog(t *suite.T, id any) (*suite.Resp, obj) {
+	r := t.Do("GET", dogPath(id), nil)
+	t.Status(r, 200)
+	return r, r.Obj(t)
+}
+
+// listAll returns every item of a list endpoint, following pagination from
+// 1.1.0 on, and the last response seen.
+func listAll(t *suite.T, path string, query url.Values) ([]obj, *suite.Resp) {
+	if query == nil {
+		query = url.Values{}
+	}
+	var out []obj
+	var last *suite.Resp
+	for page := 0; page < 10_000; page++ {
+		p := path
+		if len(query) > 0 {
+			p += "?" + query.Encode()
+		}
+		r := t.Do("GET", p, nil)
+		t.Status(r, 200)
+		last = r
+		var items []any
+		var next any
+		if t.Version().Before("1.1.0") {
+			items = r.Arr(t)
+		} else {
+			body := r.Obj(t)
+			items, _ = body["items"].([]any)
+			next = body["next_cursor"]
+		}
+		for _, it := range items {
+			if m, ok := it.(obj); ok {
+				out = append(out, m)
+			}
+		}
+		cursor, ok := next.(string)
+		if !ok || cursor == "" {
+			return out, last
+		}
+		query = cloneValues(query)
+		query.Set("cursor", cursor)
+		if query.Get("limit") == "" {
+			query.Set("limit", "100")
+		}
+	}
+	t.Fatalf(last, "pagination ends", "next_cursor eventually null", "more than 10000 pages")
+	return nil, nil
+}
+
+func cloneValues(v url.Values) url.Values {
+	out := url.Values{}
+	for k, vs := range v {
+		out[k] = append([]string{}, vs...)
+	}
+	return out
+}
+
+func ids(items []obj) []string {
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		out = append(out, fmt.Sprint(it["id"]))
+	}
+	return out
+}
+
+func indexOf(xs []string, x string) int {
+	for i, v := range xs {
+		if v == x {
+			return i
+		}
+	}
+	return -1
+}
+
+func parseTime(s any) (time.Time, bool) {
+	str, ok := s.(string)
+	if !ok {
+		return time.Time{}, false
+	}
+	tm, err := time.Parse(time.RFC3339Nano, str)
+	return tm, err == nil
+}
