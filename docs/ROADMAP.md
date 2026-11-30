@@ -16,12 +16,12 @@ APIs do.
 | 2 | `1.1.0` | minor | Vaccination records per dog. Unvaccinated dogs (or expired vaccines) are refused at check-in. List endpoints gain pagination and filters (`vaccinated`, `present`). | A "minor" that rejects requests that used to succeed. `GET /dogs` switches from a bare array to a paginated envelope. |
 | 3 | `1.1.1` | patch | Adds `weight_kg` (number) to dogs. | A field added in a patch release. |
 | 4 | `1.2.0` | minor | Rooms and cages. Check-in assigns a room and cage (auto or requested). Endpoints list rooms, their cages and occupants; `GET /dogs/{id}/location` returns `{room, cage}`. | Check-in body becomes optional-but-meaningful; capacity limits introduce new 409s. |
-| 5 | `1.3.0` | minor | "Clean API" `weight` string (`"12.5kg"`, `"27 lb"`). | Must stay in sync with `weight_kg` whichever is written; conflicting values in one request are a 422; output is always normalised to kg. |
-| 6 | `1.4.0` | minor | Heat status for female dogs (`in_heat`, `null` for males). | A dog in heat cannot share a room with intact males, which affects check-in *and* moving dogs between cages. |
-| 7 | `2.0.0` | **major** | Cats. `/dogs` becomes `/animals` with a `species` discriminator. Cages get a species restriction. Errors move to `application/problem+json`. | IDs and URLs change; vaccination schemas differ per species. |
+| 5 | `1.3.0` | minor | "Clean API" `weight` string (`"12.5kg"`, `"27 lb"`). | Must stay in sync with `weight_kg` whichever is written; conflicting values in one request are a 422 (every other validation error is a 400); output is always kg, so pounds are never echoed back. |
+| 6 | `1.4.0` | minor | Heat status for female dogs (`in_heat`, `null` for males), plus a `PUT /dogs/{id}/heat` shortcut. | A dog in heat cannot share a room with intact males, affecting check-in *and* moves. The shortcut returns `409` for males where the full update returns `400`. |
+| 7 | `2.0.0` | **major** | Cats. `/dogs` becomes `/animals` with a `species` discriminator. Cages get a species restriction. Errors move to `application/problem+json`. | URLs and field names change; vaccine types differ per species; location of an absent animal flips from `404` to `409`. |
 | 8 | `2.1.0` | minor | Cats get `dog_friendly`. A non-dog-friendly cat can't be roomed with dogs. | Defaults for cats created before the field existed. |
-| 9 | `2.2.0` | minor | Dogs get `cat_friendly`. Mixed rooms require *both* sides to be friendly. | Asymmetric defaults for older records; placement validation now spans heat, species and friendliness. |
-| 10 | `3.0.0` | **major** | Reservations over date ranges replace instant check-in. Conflicts (vaccine expiry on the date, heat, friendliness, capacity) are validated across the whole stay. | Time becomes a dimension in every rule built so far. |
+| 9 | `2.2.0` | minor | Dogs get `cat_friendly` (`null` = unknown). Mixed rooms require *both* sides to be friendly. | Unknown counts as "no" for placement but matches neither filter value; `PUT` stops clearing this one field when omitted. |
+| 10 | `3.0.0` | **major** | Reservations over date ranges replace check-in. Heat becomes date periods. Every rule (vaccine validity, heat, friendliness, species, size, one per cage) is validated on every night of the stay. | Time becomes a dimension in every rule built so far; end dates are exclusive. |
 
 Each version folder holds the full spec plus a `CHANGES.md` written the way a
 real changelog would be, which is the only "migration guide" the agent gets.
@@ -59,5 +59,5 @@ regresses an earlier hot path fails just as a regressed test would.
 
 1. Roadmap (this document). ✅
 2. Conventions doc plus the `1.0.0` baseline spec. ✅
-3. Specs `1.1.0` to `3.0.0`, each with `CHANGES.md`, all linted.
+3. Specs `1.1.0` to `3.0.0`, each with `CHANGES.md`, all linted. ✅
 4. Review the series, then design the hidden test suite and the k6 scenarios.

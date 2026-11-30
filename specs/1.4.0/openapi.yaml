@@ -1,0 +1,1079 @@
+openapi: 3.1.0
+info:
+  title: Kennel API
+  version: 1.4.0
+  summary: Manage the dogs at a daycare and who is in today.
+  description: |
+    The Kennel API keeps the register of dogs known to the daycare and tracks
+    when each one is dropped off (checked in) and picked up (checked out).
+
+    A dog can be checked in at most once at a time. Every completed or ongoing
+    stay is recorded as a visit.
+
+    From 1.1.0 a dog must be fully vaccinated to be checked in. A dog is
+    fully vaccinated when, for each of `rabies`, `dhpp` and `bordetella`, it
+    has at least one vaccination record whose `expires_on` is today (UTC) or
+    later.
+
+    From 1.2.0 the daycare is divided into rooms, each holding numbered
+    cages. Every checked-in dog occupies exactly one cage, and a cage holds at
+    most one dog.
+
+    Cage sizes and what fits in them:
+
+    | size | fits dogs with `weight_kg` |
+    |------|----------------------------|
+    | `small` | up to and including 10 |
+    | `medium` | up to and including 25 |
+    | `large` | any weight, and dogs whose weight is unknown |
+
+    A larger cage always fits a smaller dog. Placement is checked only at
+    check-in and when moving a dog: changing a checked-in dog's weight does not
+    move it.
+
+    From 1.4.0 the daycare tracks which female dogs are in heat. A dog in
+    heat may not share a room with an intact (not neutered) male, in either
+    direction: a female in heat cannot be placed in a room holding an intact
+    male, and an intact male cannot be placed in a room holding a female in
+    heat. Automatic placement skips rooms that would break this rule.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+- url: http://localhost:8080
+security: []
+tags:
+- name: health
+  description: Service readiness.
+- name: dogs
+  description: The register of dogs known to the daycare.
+- name: visits
+  description: Check-in, check-out and visit history.
+- name: vaccinations
+  description: Vaccination records per dog.
+- name: rooms
+  description: Rooms, cages and who is where.
+paths:
+  /health:
+    get:
+      tags:
+      - health
+      operationId: getHealth
+      summary: Liveness check
+      responses:
+        '200':
+          description: The service is accepting traffic.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - status
+                properties:
+                  status:
+                    type: string
+                    const: ok
+  /dogs:
+    get:
+      tags:
+      - dogs
+      operationId: listDogs
+      summary: List dogs
+      description: |
+        Returns dogs ordered by `created_at` ascending, one page at a time.
+        Filters combine with AND.
+      responses:
+        '200':
+          description: A page of dogs.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DogPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      - name: vaccinated
+        in: query
+        required: false
+        description: Only dogs whose `vaccinated` matches.
+        schema:
+          type: boolean
+      - name: present
+        in: query
+        required: false
+        description: Only dogs whose `checked_in` matches.
+        schema:
+          type: boolean
+      - name: in_heat
+        in: query
+        required: false
+        description: Only dogs whose `in_heat` matches. Males never match.
+        schema:
+          type: boolean
+    post:
+      tags:
+      - dogs
+      operationId: createDog
+      summary: Register a dog
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DogInput'
+      responses:
+        '201':
+          description: The dog was registered.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dog'
+          headers:
+            Location:
+              description: URL of the new dog, `/dogs/{dog_id}`.
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+      description: |
+        Weight can be given as `weight_kg` (number), as `weight` (string), or
+        both:
+
+        - `weight` is a number followed by `kg`, `lb` or `lbs`, with at most one
+          space between, e.g. `"12.5kg"`, `"27 lb"`. 1 lb = 0.45359237 kg.
+        - When both are given they must agree after converting `weight` to kg and
+          rounding both to one decimal place; otherwise the request fails with
+          `422` and code `weight_mismatch`.
+        - When neither is given the weight is cleared (as with any omitted field).
+        - The stored weight is the kg value. Responses always show both fields:
+          `weight_kg` rounded to one decimal and `weight` as that same value
+          followed by `kg` with exactly one decimal and no space, e.g. `"12.0kg"`.
+          A weight entered in pounds is therefore never echoed back in pounds.
+
+        `in_heat` rules: for males it must be omitted or `null`. For females it
+        defaults to `false`, and may be `true` only if `neutered` is `false`.
+        Violations are `400 validation_failed`. Setting `in_heat` to `true` on a
+        checked-in dog whose room holds an intact male fails with `409
+        heat_conflict`; move one of the dogs first.
+  /dogs/{dog_id}:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
+    get:
+      tags:
+      - dogs
+      operationId: getDog
+      summary: Get a dog
+      responses:
+        '200':
+          description: The dog.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dog'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags:
+      - dogs
+      operationId: replaceDog
+      summary: Replace a dog's details
+      description: |
+        Replaces all writable fields. Omitted optional fields are cleared.
+        Read-only fields in the body are ignored.
+
+        Weight can be given as `weight_kg` (number), as `weight` (string), or
+        both:
+
+        - `weight` is a number followed by `kg`, `lb` or `lbs`, with at most one
+          space between, e.g. `"12.5kg"`, `"27 lb"`. 1 lb = 0.45359237 kg.
+        - When both are given they must agree after converting `weight` to kg and
+          rounding both to one decimal place; otherwise the request fails with
+          `422` and code `weight_mismatch`.
+        - When neither is given the weight is cleared (as with any omitted field).
+        - The stored weight is the kg value. Responses always show both fields:
+          `weight_kg` rounded to one decimal and `weight` as that same value
+          followed by `kg` with exactly one decimal and no space, e.g. `"12.0kg"`.
+          A weight entered in pounds is therefore never echoed back in pounds.
+
+        `in_heat` rules: for males it must be omitted or `null`. For females it
+        defaults to `false`, and may be `true` only if `neutered` is `false`.
+        Violations are `400 validation_failed`. Setting `in_heat` to `true` on a
+        checked-in dog whose room holds an intact male fails with `409
+        heat_conflict`; move one of the dogs first.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DogInput'
+      responses:
+        '200':
+          description: The updated dog.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dog'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags:
+      - dogs
+      operationId: deleteDog
+      summary: Remove a dog from the register
+      description: |
+        A dog that is currently checked in cannot be deleted (`409`, code
+        `dog_checked_in`). Deleting a dog also deletes its visit history.
+      responses:
+        '204':
+          description: The dog was removed.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /dogs/{dog_id}/check-in:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
+    post:
+      tags:
+      - visits
+      operationId: checkInDog
+      summary: Check a dog in
+      description: |
+        Starts a new visit and places the dog in a cage. The request body is
+        optional.
+
+        Placement:
+
+        - `cage_id` given: that cage is used. If `room_id` is also given the cage
+          must be in that room.
+        - only `room_id` given: a cage in that room is chosen automatically.
+        - neither given: a cage in any room is chosen automatically.
+
+        Automatic choice picks, among free cages the dog fits in, the smallest
+        size, then the room created earliest, then the lowest cage number.
+
+        Errors, checked in this order:
+
+        | status | code | when |
+        |--------|------|------|
+        | `404` | `not_found` | the dog does not exist |
+        | `400` | `invalid_placement` | `room_id` or `cage_id` does not exist, or the cage is not in `room_id` |
+        | `409` | `already_checked_in` | the dog has an open visit |
+        | `409` | `vaccination_missing` | the dog is not fully vaccinated |
+        | `409` | `cage_occupied` | the requested cage holds another dog |
+        | `409` | `cage_too_small` | the dog does not fit the requested cage |
+        | `409` | `heat_conflict` | the requested cage's room breaks the heat rule |
+        | `409` | `room_full` | no free cage in `room_id` fits the dog |
+        | `409` | `no_cage_available` | no free cage anywhere fits the dog |
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckInInput'
+      responses:
+        '201':
+          description: The visit that was started.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Visit'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /dogs/{dog_id}/check-out:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
+    post:
+      tags:
+      - visits
+      operationId: checkOutDog
+      summary: Check a dog out
+      description: |
+        Closes the dog's open visit. Fails with `409` and code
+        `not_checked_in` if the dog has no open visit.
+      responses:
+        '200':
+          description: The visit that was closed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Visit'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /dogs/{dog_id}/visits:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
+    get:
+      tags:
+      - visits
+      operationId: listDogVisits
+      summary: List a dog's visits
+      description: Ordered by `checked_in_at` descending (most recent first).
+      responses:
+        '200':
+          description: A page of the dog's visits.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitPage'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+  /dogs/{dog_id}/vaccinations:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
+    get:
+      tags:
+      - vaccinations
+      operationId: listDogVaccinations
+      summary: List a dog's vaccinations
+      description: All records, expired ones included, ordered by `administered_on` descending.
+      responses:
+        '200':
+          description: The dog's vaccinations.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Vaccination'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags:
+      - vaccinations
+      operationId: addDogVaccination
+      summary: Record a vaccination
+      description: '`expires_on` must be after `administered_on`.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VaccinationInput'
+      responses:
+        '201':
+          description: The recorded vaccination.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Vaccination'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /dogs/{dog_id}/vaccinations/{vaccination_id}:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
+    - $ref: '#/components/parameters/VaccinationId'
+    delete:
+      tags:
+      - vaccinations
+      operationId: deleteDogVaccination
+      summary: Delete a vaccination record
+      description: Deleting a record does not affect a visit that is already open.
+      responses:
+        '204':
+          description: The record was deleted.
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /dogs/{dog_id}/move:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
+    post:
+      tags:
+      - rooms
+      operationId: moveDog
+      summary: Move a checked-in dog to another cage
+      description: |
+        Moves the dog to `cage_id`. The visit stays open and its `cage_id` and
+        `room_id` are updated. Moving a dog to the cage it is already in
+        succeeds and changes nothing.
+
+        Errors: `404 not_found`, `400 invalid_placement`, `409 not_checked_in`,
+        `409 cage_occupied`, `409 cage_too_small`, `409 heat_conflict`, checked
+        in that order. A dog in its own room is not in conflict with itself.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveInput'
+      responses:
+        '200':
+          description: The open visit, after the move.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Visit'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /dogs/{dog_id}/location:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
+    get:
+      tags:
+      - rooms
+      operationId: getDogLocation
+      summary: Where is this dog right now?
+      description: |
+        Returns the room and cage of a checked-in dog. A dog that is not
+        checked in has no location: this returns `404` with code
+        `not_checked_in`, which is distinct from `not_found` (no such dog).
+      responses:
+        '200':
+          description: The dog's location.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Location'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /rooms:
+    get:
+      tags:
+      - rooms
+      operationId: listRooms
+      summary: List rooms
+      description: All rooms, ordered by `created_at` ascending. Not paginated.
+      responses:
+        '200':
+          description: All rooms.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RoomSummary'
+    post:
+      tags:
+      - rooms
+      operationId: createRoom
+      summary: Create a room and its cages
+      description: |
+        Cages are numbered from 1 in the order given. Room names must be
+        unique (case-insensitive); a duplicate gives `409 room_name_taken`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomInput'
+      responses:
+        '201':
+          description: The new room.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+          headers:
+            Location:
+              description: URL of the new room, `/rooms/{room_id}`.
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /rooms/{room_id}:
+    parameters:
+    - $ref: '#/components/parameters/RoomId'
+    get:
+      tags:
+      - rooms
+      operationId: getRoom
+      summary: Get a room with its cages and occupants
+      responses:
+        '200':
+          description: The room.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - rooms
+      operationId: deleteRoom
+      summary: Delete a room and its cages
+      description: Fails with `409 room_occupied` while any cage in the room holds a dog.
+      responses:
+        '204':
+          description: The room was deleted.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /dogs/{dog_id}/heat:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
+    put:
+      tags:
+      - dogs
+      operationId: setDogHeat
+      summary: Set whether a female dog is in heat
+      description: |
+        Shortcut for the front desk so staff need not send the whole dog.
+        Same rules as `in_heat` on `PUT /dogs/{dog_id}`, except that calling it
+        for a male dog fails with `409` and code `not_applicable` instead of `400`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HeatInput'
+      responses:
+        '200':
+          description: The updated dog.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dog'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+components:
+  parameters:
+    DogId:
+      name: dog_id
+      in: path
+      required: true
+      schema:
+        type: string
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Page size. Values outside 1 to 100 are rejected with `400`.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        Opaque cursor from a previous page's `next_cursor`. An unknown or
+        malformed cursor is rejected with `400` and code `invalid_cursor`.
+      schema:
+        type: string
+    VaccinationId:
+      name: vaccination_id
+      in: path
+      required: true
+      schema:
+        type: string
+    RoomId:
+      name: room_id
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    BadRequest:
+      description: The request body or parameters are invalid.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: validation_failed
+            message: name must not be empty
+    NotFound:
+      description: The resource does not exist.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: not_found
+            message: dog 3f2a not found
+    Conflict:
+      description: The request conflicts with the current state.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: already_checked_in
+            message: dog 3f2a is already checked in
+    Unprocessable:
+      description: The request is well-formed but its values contradict each other.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: weight_mismatch
+            message: weight 27 lb (12.2 kg) does not match weight_kg 12.5
+  schemas:
+    Sex:
+      type: string
+      enum:
+      - male
+      - female
+    Owner:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - phone
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        phone:
+          type: string
+          minLength: 1
+          maxLength: 40
+    DogInput:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - sex
+      - neutered
+      - owner
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        breed:
+          type:
+          - string
+          - 'null'
+          maxLength: 100
+        birth_date:
+          type:
+          - string
+          - 'null'
+          format: date
+          description: Must not be in the future.
+        sex:
+          $ref: '#/components/schemas/Sex'
+        neutered:
+          type: boolean
+          description: Spayed or neutered.
+        in_heat:
+          type:
+          - boolean
+          - 'null'
+        weight_kg:
+          type:
+          - number
+          - 'null'
+          exclusiveMinimum: 0
+          maximum: 120
+          description: Body weight in kilograms.
+        weight:
+          type:
+          - string
+          - 'null'
+          pattern: ^[0-9]+(\.[0-9]+)? ?(kg|lb|lbs)$
+          examples:
+          - 12.5kg
+          - 27 lb
+          description: Body weight with unit. Converted value must be within the `weight_kg` bounds.
+        owner:
+          $ref: '#/components/schemas/Owner'
+        notes:
+          type:
+          - string
+          - 'null'
+          maxLength: 2000
+    Dog:
+      type: object
+      required:
+      - id
+      - name
+      - breed
+      - birth_date
+      - sex
+      - neutered
+      - in_heat
+      - weight_kg
+      - weight
+      - owner
+      - notes
+      - vaccinated
+      - checked_in
+      - created_at
+      - updated_at
+      properties:
+        id:
+          type: string
+          readOnly: true
+        name:
+          type: string
+        breed:
+          type:
+          - string
+          - 'null'
+        birth_date:
+          type:
+          - string
+          - 'null'
+          format: date
+        sex:
+          $ref: '#/components/schemas/Sex'
+        neutered:
+          type: boolean
+        in_heat:
+          type:
+          - boolean
+          - 'null'
+          description: Always `null` for males; `true` or `false` for females.
+        weight_kg:
+          type:
+          - number
+          - 'null'
+          description: |
+            Body weight in kilograms, rounded to one decimal place (half away
+            from zero). `null` when unknown.
+        weight:
+          type:
+          - string
+          - 'null'
+          examples:
+          - 12.5kg
+          description: '`weight_kg` formatted as `<value>kg` with one decimal.'
+        owner:
+          $ref: '#/components/schemas/Owner'
+        notes:
+          type:
+          - string
+          - 'null'
+        vaccinated:
+          type: boolean
+          readOnly: true
+          description: True when the dog is fully vaccinated as of today (UTC).
+        checked_in:
+          type: boolean
+          readOnly: true
+          description: True while the dog has an open visit.
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+    CheckInInput:
+      type: object
+      additionalProperties: false
+      properties:
+        dropped_off_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 200
+          description: Who brought the dog in, if not the owner.
+        room_id:
+          type:
+          - string
+          - 'null'
+        cage_id:
+          type:
+          - string
+          - 'null'
+    Visit:
+      type: object
+      required:
+      - id
+      - dog_id
+      - checked_in_at
+      - checked_out_at
+      - dropped_off_by
+      - room_id
+      - cage_id
+      properties:
+        id:
+          type: string
+          readOnly: true
+        dog_id:
+          type: string
+          readOnly: true
+        checked_in_at:
+          type: string
+          format: date-time
+        checked_out_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: '`null` while the visit is open.'
+        dropped_off_by:
+          type:
+          - string
+          - 'null'
+        room_id:
+          type:
+          - string
+          - 'null'
+          description: Current room while open; the last room once closed.
+        cage_id:
+          type:
+          - string
+          - 'null'
+          description: Current cage while open; the last cage once closed.
+    Error:
+      type: object
+      required:
+      - error
+      - message
+      properties:
+        error:
+          type: string
+          description: Machine-readable code. One of `validation_failed`, `not_found`, `already_checked_in`,
+            `not_checked_in`, `dog_checked_in`, `vaccination_missing`, `invalid_cursor`, `invalid_placement`,
+            `cage_occupied`, `cage_too_small`, `room_full`, `no_cage_available`, `room_name_taken`, `room_occupied`,
+            `weight_mismatch`, `heat_conflict`, `not_applicable`.
+        message:
+          type: string
+          description: Human-readable explanation.
+        details:
+          type: object
+          description: Extra, code-specific information. Absent when there is none.
+          additionalProperties: true
+    VaccineType:
+      type: string
+      enum:
+      - rabies
+      - dhpp
+      - bordetella
+    VaccinationInput:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - administered_on
+      - expires_on
+      properties:
+        type:
+          $ref: '#/components/schemas/VaccineType'
+        administered_on:
+          type: string
+          format: date
+        expires_on:
+          type: string
+          format: date
+    Vaccination:
+      type: object
+      required:
+      - id
+      - dog_id
+      - type
+      - administered_on
+      - expires_on
+      - created_at
+      properties:
+        id:
+          type: string
+          readOnly: true
+        dog_id:
+          type: string
+          readOnly: true
+        type:
+          $ref: '#/components/schemas/VaccineType'
+        administered_on:
+          type: string
+          format: date
+        expires_on:
+          type: string
+          format: date
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+    DogPage:
+      type: object
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Dog'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `cursor` to get the next page. `null` on the last page.
+    VisitPage:
+      type: object
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Visit'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `cursor` to get the next page. `null` on the last page.
+    CageSize:
+      type: string
+      enum:
+      - small
+      - medium
+      - large
+    RoomInput:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - cages
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        cages:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - size
+            properties:
+              size:
+                $ref: '#/components/schemas/CageSize'
+    Cage:
+      type: object
+      required:
+      - id
+      - number
+      - size
+      - dog_id
+      properties:
+        id:
+          type: string
+          readOnly: true
+        number:
+          type: integer
+          minimum: 1
+        size:
+          $ref: '#/components/schemas/CageSize'
+        dog_id:
+          type:
+          - string
+          - 'null'
+          description: The dog in the cage, or `null` if free.
+    RoomSummary:
+      type: object
+      required:
+      - id
+      - name
+      - cage_count
+      - free_cage_count
+      - created_at
+      properties:
+        id:
+          type: string
+          readOnly: true
+        name:
+          type: string
+        cage_count:
+          type: integer
+        free_cage_count:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+    Room:
+      type: object
+      required:
+      - id
+      - name
+      - cages
+      - created_at
+      properties:
+        id:
+          type: string
+          readOnly: true
+        name:
+          type: string
+        cages:
+          type: array
+          items:
+            $ref: '#/components/schemas/Cage'
+          description: Ordered by `number` ascending.
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+    MoveInput:
+      type: object
+      additionalProperties: false
+      required:
+      - cage_id
+      properties:
+        cage_id:
+          type: string
+    Location:
+      type: object
+      required:
+      - dog_id
+      - room_id
+      - room_name
+      - cage_id
+      - cage_number
+      properties:
+        dog_id:
+          type: string
+        room_id:
+          type: string
+        room_name:
+          type: string
+        cage_id:
+          type: string
+        cage_number:
+          type: integer
+    HeatInput:
+      type: object
+      additionalProperties: false
+      required:
+      - in_heat
+      properties:
+        in_heat:
+          type: boolean

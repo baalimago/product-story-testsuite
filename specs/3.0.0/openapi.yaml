@@ -1,0 +1,1386 @@
+openapi: 3.1.0
+info:
+  title: Kennel API
+  version: 3.0.0
+  summary: Book dogs and cats into a daycare's rooms and cages.
+  description: |
+    The Kennel API keeps the register of animals known to the daycare and
+    the reservations that place them in cages on given dates. From 3.0.0
+    reservations replace check-in and check-out.
+
+    **Dates.** A reservation covers the nights from `start_date` (inclusive)
+    to `end_date` (exclusive), so `2027-03-01` to `2027-03-03` covers the
+    nights of 1 and 2 March. `end_date` must be after `start_date` and at
+    most 30 nights later. Two reservations overlap when they share at least
+    one night. Reservations in the past are allowed (for record keeping).
+
+    **Rules.** A reservation is valid only if every rule below holds on every
+    night it covers, against every other reservation for the same room on
+    that night:
+
+    1. *One stay at a time.* An animal has at most one reservation per night
+       (`409 overlapping_reservation`).
+    2. *Vaccination.* For each vaccine type the species requires (dogs:
+       `rabies`, `dhpp`, `bordetella`; cats: `rabies`, `fvrcp`) the animal has
+       a record with `administered_on` on or before `start_date` and
+       `expires_on` on or after the last night (`end_date` minus one day)
+       (`409 vaccination_missing`, with `missing`).
+    3. *One animal per cage.* (`409 cage_occupied`)
+    4. *Species.* A cage restricted to one species takes only that species
+       (`409 cage_wrong_species`).
+    5. *Size.* As before: `small` up to and including 10 kg, `medium` up to
+       and including 25 kg, `large` anything including unknown weight
+       (`409 cage_too_small`).
+    6. *Heat.* On a night inside one of a female dog's heat periods, she may
+       not share a room with an intact male dog (`409 heat_conflict`).
+    7. *Cats and dogs.* A dog and a cat may share a room only if the dog's
+       `cat_friendly` is `true` and the cat's `dog_friendly` is `true`
+       (`409 compatibility_conflict`).
+
+    Rules 1 to 5 are checked first, in that order; if several of 6 and 7
+    fail, `heat_conflict` wins. Rules are checked when a reservation is
+    created. Later changes to an animal (weight, heat periods, vaccinations,
+    friendliness) do not invalidate existing reservations.
+
+    **Automatic placement.** When no `cage_id` is given, the cage is chosen
+    among cages (in `room_id`, if given) that satisfy every rule for the
+    whole stay: smallest size, then the room created earliest, then the
+    lowest cage number. A whole stay is always in one cage. If none
+    qualifies the result is `409 room_full` (with `room_id`) or
+    `409 no_cage_available`.
+
+    **Heat** is now recorded as periods, not a flag: `in_heat` on a dog is
+    read-only and says whether today (UTC) falls inside one of its periods.
+
+    **Errors** use `application/problem+json` (RFC 9457) with a `code`.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+- url: http://localhost:8080
+security: []
+tags:
+- name: health
+  description: Service readiness.
+- name: animals
+  description: The register of dogs and cats.
+- name: vaccinations
+  description: Vaccination records per animal.
+- name: heat
+  description: Heat periods for female dogs.
+- name: rooms
+  description: Rooms, cages and occupancy.
+- name: reservations
+  description: Bookings of animals into cages over date ranges.
+paths:
+  /health:
+    get:
+      tags:
+      - health
+      operationId: getHealth
+      summary: Liveness check
+      responses:
+        '200':
+          description: The service is accepting traffic.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - status
+                properties:
+                  status:
+                    type: string
+                    const: ok
+  /animals:
+    get:
+      tags:
+      - animals
+      operationId: listAnimals
+      summary: List animals
+      description: |
+        Returns animals ordered by `created_at` ascending, one page at a time.
+        Filters combine with AND.
+      responses:
+        '200':
+          description: A page of animals.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnimalPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      - name: species
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/Species'
+      - name: vaccinated
+        in: query
+        required: false
+        description: Only animals whose `vaccinated` matches.
+        schema:
+          type: boolean
+      - name: in_heat
+        in: query
+        required: false
+        description: Only dogs whose `in_heat` (today) matches. Cats and male dogs never match.
+        schema:
+          type: boolean
+      - name: dog_friendly
+        in: query
+        required: false
+        description: Only cats whose `dog_friendly` matches. Dogs never match.
+        schema:
+          type: boolean
+      - name: cat_friendly
+        in: query
+        required: false
+        description: |
+          Only dogs whose `cat_friendly` equals the given value. Dogs with
+          `null` match neither `true` nor `false`. Cats never match.
+        schema:
+          type: boolean
+    post:
+      tags:
+      - animals
+      operationId: createAnimal
+      summary: Register an animal
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnimalInput'
+      responses:
+        '201':
+          description: The animal was registered.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Animal'
+          headers:
+            Location:
+              description: URL of the new animal, `/animals/{animal_id}`.
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+      description: |
+        Female dogs may be given heat periods afterwards. Cats and male dogs
+        have no `in_heat`.
+
+        Weight: as in 1.3.0. `weight_kg`, `weight`, or both;
+        both must agree to one decimal or the request fails with
+        `422 weight_mismatch`.
+  /animals/{animal_id}:
+    parameters:
+    - $ref: '#/components/parameters/AnimalId'
+    get:
+      tags:
+      - animals
+      operationId: getAnimal
+      summary: Get an animal
+      responses:
+        '200':
+          description: The animal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Animal'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags:
+      - animals
+      operationId: replaceAnimal
+      summary: Replace an animal's details
+      description: |
+        Replaces all writable fields. Omitted optional fields are cleared,
+        except a dog's `cat_friendly`, which is kept. Read-only fields in the
+        body are ignored. `species` cannot change (`409 species_immutable`).
+        Existing reservations are not re-validated.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnimalInput'
+      responses:
+        '200':
+          description: The updated animal.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Animal'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags:
+      - animals
+      operationId: deleteAnimal
+      summary: Remove an animal from the register
+      description: |
+        An animal with any reservation (past or future) cannot be deleted
+        (`409 has_reservations`). Cancel its reservations first.
+      responses:
+        '204':
+          description: The dog was removed.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /animals/{animal_id}/vaccinations:
+    parameters:
+    - $ref: '#/components/parameters/AnimalId'
+    get:
+      tags:
+      - vaccinations
+      operationId: listAnimalVaccinations
+      summary: List an animal's vaccinations
+      description: All records, expired ones included, ordered by `administered_on` descending.
+      responses:
+        '200':
+          description: The animal's vaccinations.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Vaccination'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags:
+      - vaccinations
+      operationId: addAnimalVaccination
+      summary: Record a vaccination
+      description: |
+        `expires_on` must be after `administered_on`. The `type` must be one the
+        animal's species uses (dogs: `rabies`, `dhpp`, `bordetella`; cats:
+        `rabies`, `fvrcp`); any other is `400 validation_failed`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VaccinationInput'
+      responses:
+        '201':
+          description: The recorded vaccination.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Vaccination'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /animals/{animal_id}/vaccinations/{vaccination_id}:
+    parameters:
+    - $ref: '#/components/parameters/AnimalId'
+    - $ref: '#/components/parameters/VaccinationId'
+    delete:
+      tags:
+      - vaccinations
+      operationId: deleteAnimalVaccination
+      summary: Delete a vaccination record
+      description: Deleting a record does not affect a visit that is already open.
+      responses:
+        '204':
+          description: The record was deleted.
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /animals/{animal_id}/location:
+    parameters:
+    - $ref: '#/components/parameters/AnimalId'
+    get:
+      tags:
+      - rooms
+      operationId: getAnimalLocation
+      summary: Where is this animal on a given night?
+      description: |
+        Returns the room and cage from the animal's reservation covering
+        `date`. With no such reservation this is `409 not_booked`.
+      responses:
+        '200':
+          description: The animal's location.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Location'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+      parameters:
+      - name: date
+        in: query
+        required: false
+        description: The night to look at. Defaults to today (UTC).
+        schema:
+          type: string
+          format: date
+  /rooms:
+    get:
+      tags:
+      - rooms
+      operationId: listRooms
+      summary: List rooms
+      description: |
+        All rooms, ordered by `created_at` ascending. Not paginated.
+        `free_cage_count` is for the night given by `date`.
+      responses:
+        '200':
+          description: All rooms.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RoomSummary'
+      parameters:
+      - name: date
+        in: query
+        required: false
+        description: The night to look at. Defaults to today (UTC).
+        schema:
+          type: string
+          format: date
+    post:
+      tags:
+      - rooms
+      operationId: createRoom
+      summary: Create a room and its cages
+      description: |
+        Cages are numbered from 1 in the order given. A cage's `species`
+        defaults to `any`. Room names must be unique (case-insensitive); a
+        duplicate gives `409 room_name_taken`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomInput'
+      responses:
+        '201':
+          description: The new room.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+          headers:
+            Location:
+              description: URL of the new room, `/rooms/{room_id}`.
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /rooms/{room_id}:
+    parameters:
+    - $ref: '#/components/parameters/RoomId'
+    get:
+      tags:
+      - rooms
+      operationId: getRoom
+      summary: Get a room with its cages and occupants on a night
+      responses:
+        '200':
+          description: The room.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Room'
+        '404':
+          $ref: '#/components/responses/NotFound'
+      parameters:
+      - name: date
+        in: query
+        required: false
+        description: The night to look at. Defaults to today (UTC).
+        schema:
+          type: string
+          format: date
+    delete:
+      tags:
+      - rooms
+      operationId: deleteRoom
+      summary: Delete a room and its cages
+      description: |
+        Fails with `409 room_has_reservations` while any reservation (past or
+        future) uses a cage in the room.
+      responses:
+        '204':
+          description: The room was deleted.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /animals/{animal_id}/heat-periods:
+    parameters:
+    - $ref: '#/components/parameters/AnimalId'
+    get:
+      tags:
+      - heat
+      operationId: listHeatPeriods
+      summary: List a female dog's heat periods
+      description: Ordered by `start_date` ascending. Empty for cats and male dogs.
+      responses:
+        '200':
+          description: The heat periods.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/HeatPeriod'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags:
+      - heat
+      operationId: addHeatPeriod
+      summary: Record a heat period
+      description: |
+        Same date semantics as reservations (`end_date` exclusive). Only for
+        female dogs that are not neutered, otherwise `409 not_applicable`.
+        Periods for the same dog may not overlap (`409 overlapping_heat_period`).
+        Existing reservations are not re-validated.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DateRange'
+      responses:
+        '201':
+          description: The recorded period.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HeatPeriod'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /animals/{animal_id}/heat-periods/{heat_period_id}:
+    parameters:
+    - $ref: '#/components/parameters/AnimalId'
+    - $ref: '#/components/parameters/HeatPeriodId'
+    delete:
+      tags:
+      - heat
+      operationId: deleteHeatPeriod
+      summary: Delete a heat period
+      responses:
+        '204':
+          description: Deleted.
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /reservations:
+    get:
+      tags:
+      - reservations
+      operationId: listReservations
+      summary: List reservations
+      description: |
+        Ordered by `start_date` ascending, then `created_at` ascending.
+        Filters combine with AND.
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      - name: animal_id
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: room_id
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: date
+        in: query
+        required: false
+        description: Only reservations covering this night.
+        schema:
+          type: string
+          format: date
+      responses:
+        '200':
+          description: A page of reservations.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReservationPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+    post:
+      tags:
+      - reservations
+      operationId: createReservation
+      summary: Book an animal into a cage for a date range
+      description: |
+        See the API description for the rules and automatic placement.
+        `400 invalid_placement` if `room_id` or `cage_id` does not exist or the
+        cage is not in `room_id`; `404 not_found` if the animal does not exist.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReservationInput'
+      responses:
+        '201':
+          description: The reservation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Reservation'
+          headers:
+            Location:
+              description: '`/reservations/{reservation_id}`.'
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /reservations/{reservation_id}:
+    parameters:
+    - $ref: '#/components/parameters/ReservationId'
+    get:
+      tags:
+      - reservations
+      operationId: getReservation
+      summary: Get a reservation
+      responses:
+        '200':
+          description: The reservation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Reservation'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - reservations
+      operationId: cancelReservation
+      summary: Cancel a reservation
+      description: Removes the reservation entirely, whatever its dates.
+      responses:
+        '204':
+          description: Cancelled.
+        '404':
+          $ref: '#/components/responses/NotFound'
+components:
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Page size. Values outside 1 to 100 are rejected with `400`.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        Opaque cursor from a previous page's `next_cursor`. An unknown or
+        malformed cursor is rejected with `400` and code `invalid_cursor`.
+      schema:
+        type: string
+    VaccinationId:
+      name: vaccination_id
+      in: path
+      required: true
+      schema:
+        type: string
+    RoomId:
+      name: room_id
+      in: path
+      required: true
+      schema:
+        type: string
+    AnimalId:
+      name: animal_id
+      in: path
+      required: true
+      schema:
+        type: string
+    ReservationId:
+      name: reservation_id
+      in: path
+      required: true
+      schema:
+        type: string
+    HeatPeriodId:
+      name: heat_period_id
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    BadRequest:
+      description: The request body or parameters are invalid.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: urn:kennel:problem:validation_failed
+            title: Validation failed
+            status: 400
+            detail: name must not be empty
+            code: validation_failed
+            invalid_params:
+            - name: name
+              reason: must not be empty
+    NotFound:
+      description: The resource does not exist.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: urn:kennel:problem:not_found
+            title: Not found
+            status: 404
+            detail: animal 3f2a not found
+            code: not_found
+    Conflict:
+      description: The request conflicts with the current state.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: urn:kennel:problem:overlapping_reservation
+            title: Overlapping reservation
+            status: 409
+            detail: animal 3f2a already has a reservation on 2027-03-02
+            code: overlapping_reservation
+    Unprocessable:
+      description: The request is well-formed but its values contradict each other.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+          example:
+            type: urn:kennel:problem:weight_mismatch
+            title: Weight mismatch
+            status: 422
+            detail: weight 27 lb (12.2 kg) does not match weight_kg 12.5
+            code: weight_mismatch
+  schemas:
+    Sex:
+      type: string
+      enum:
+      - male
+      - female
+    Owner:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - phone
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        phone:
+          type: string
+          minLength: 1
+          maxLength: 40
+    VaccineType:
+      type: string
+      enum:
+      - rabies
+      - dhpp
+      - bordetella
+      - fvrcp
+    VaccinationInput:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - administered_on
+      - expires_on
+      properties:
+        type:
+          $ref: '#/components/schemas/VaccineType'
+        administered_on:
+          type: string
+          format: date
+        expires_on:
+          type: string
+          format: date
+    Vaccination:
+      type: object
+      required:
+      - id
+      - animal_id
+      - type
+      - administered_on
+      - expires_on
+      - created_at
+      properties:
+        id:
+          type: string
+          readOnly: true
+        animal_id:
+          type: string
+          readOnly: true
+        type:
+          $ref: '#/components/schemas/VaccineType'
+        administered_on:
+          type: string
+          format: date
+        expires_on:
+          type: string
+          format: date
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+    CageSize:
+      type: string
+      enum:
+      - small
+      - medium
+      - large
+    RoomInput:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - cages
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        cages:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - size
+            properties:
+              size:
+                $ref: '#/components/schemas/CageSize'
+              species:
+                $ref: '#/components/schemas/CageSpecies'
+    Cage:
+      type: object
+      required:
+      - id
+      - number
+      - size
+      - species
+      - animal_id
+      - reservation_id
+      properties:
+        id:
+          type: string
+          readOnly: true
+        number:
+          type: integer
+          minimum: 1
+        size:
+          $ref: '#/components/schemas/CageSize'
+        species:
+          $ref: '#/components/schemas/CageSpecies'
+        animal_id:
+          type:
+          - string
+          - 'null'
+          description: The animal booked into the cage on the requested night, or `null`.
+        reservation_id:
+          type:
+          - string
+          - 'null'
+    RoomSummary:
+      type: object
+      required:
+      - id
+      - name
+      - cage_count
+      - free_cage_count
+      - created_at
+      properties:
+        id:
+          type: string
+          readOnly: true
+        name:
+          type: string
+        cage_count:
+          type: integer
+        free_cage_count:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+    Room:
+      type: object
+      required:
+      - id
+      - name
+      - cages
+      - created_at
+      properties:
+        id:
+          type: string
+          readOnly: true
+        name:
+          type: string
+        cages:
+          type: array
+          items:
+            $ref: '#/components/schemas/Cage'
+          description: Ordered by `number` ascending.
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+    Location:
+      type: object
+      required:
+      - animal_id
+      - room_id
+      - room_name
+      - cage_id
+      - cage_number
+      - reservation_id
+      properties:
+        animal_id:
+          type: string
+        room_id:
+          type: string
+        room_name:
+          type: string
+        cage_id:
+          type: string
+        cage_number:
+          type: integer
+        reservation_id:
+          type: string
+    Species:
+      type: string
+      enum:
+      - dog
+      - cat
+    CageSpecies:
+      type: string
+      enum:
+      - dog
+      - cat
+      - any
+    DogInput:
+      type: object
+      additionalProperties: false
+      required:
+      - species
+      - name
+      - sex
+      - neutered
+      - owner
+      properties:
+        species:
+          type: string
+          const: dog
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        breed:
+          type:
+          - string
+          - 'null'
+          maxLength: 100
+        birth_date:
+          type:
+          - string
+          - 'null'
+          format: date
+          description: Must not be in the future.
+        sex:
+          $ref: '#/components/schemas/Sex'
+        neutered:
+          type: boolean
+          description: Spayed or neutered.
+        weight_kg:
+          type:
+          - number
+          - 'null'
+          exclusiveMinimum: 0
+          maximum: 120
+          description: Body weight in kilograms.
+        weight:
+          type:
+          - string
+          - 'null'
+          pattern: ^[0-9]+(\.[0-9]+)? ?(kg|lb|lbs)$
+          examples:
+          - 12.5kg
+          - 27 lb
+          description: Body weight with unit. Converted value must be within the `weight_kg` bounds.
+        owner:
+          $ref: '#/components/schemas/Owner'
+        notes:
+          type:
+          - string
+          - 'null'
+          maxLength: 2000
+        cat_friendly:
+          type:
+          - boolean
+          - 'null'
+          description: |
+            `null` means unknown. Defaults to `null` on create. Omitting it on
+            `PUT` leaves the stored value unchanged (unlike every other optional
+            field), because the front desk kept wiping it by accident.
+    CatInput:
+      type: object
+      additionalProperties: false
+      required:
+      - species
+      - name
+      - sex
+      - neutered
+      - owner
+      properties:
+        species:
+          type: string
+          const: cat
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        breed:
+          type:
+          - string
+          - 'null'
+          maxLength: 100
+        birth_date:
+          type:
+          - string
+          - 'null'
+          format: date
+          description: Must not be in the future.
+        sex:
+          $ref: '#/components/schemas/Sex'
+        neutered:
+          type: boolean
+          description: Spayed or neutered.
+        weight_kg:
+          type:
+          - number
+          - 'null'
+          exclusiveMinimum: 0
+          maximum: 120
+          description: Body weight in kilograms.
+        weight:
+          type:
+          - string
+          - 'null'
+          pattern: ^[0-9]+(\.[0-9]+)? ?(kg|lb|lbs)$
+          examples:
+          - 12.5kg
+          - 27 lb
+          description: Body weight with unit. Converted value must be within the `weight_kg` bounds.
+        owner:
+          $ref: '#/components/schemas/Owner'
+        notes:
+          type:
+          - string
+          - 'null'
+          maxLength: 2000
+        dog_friendly:
+          type: boolean
+          default: false
+          description: Defaults to `false`. Omitting it on `PUT` resets it to `false`.
+    AnimalInput:
+      oneOf:
+      - $ref: '#/components/schemas/DogInput'
+      - $ref: '#/components/schemas/CatInput'
+      discriminator:
+        propertyName: species
+        mapping:
+          dog: '#/components/schemas/DogInput'
+          cat: '#/components/schemas/CatInput'
+    Dog:
+      type: object
+      required:
+      - id
+      - species
+      - name
+      - breed
+      - birth_date
+      - sex
+      - neutered
+      - in_heat
+      - cat_friendly
+      - weight_kg
+      - weight
+      - owner
+      - notes
+      - vaccinated
+      - created_at
+      - updated_at
+      properties:
+        id:
+          type: string
+          readOnly: true
+        species:
+          type: string
+          const: dog
+        name:
+          type: string
+        breed:
+          type:
+          - string
+          - 'null'
+        birth_date:
+          type:
+          - string
+          - 'null'
+          format: date
+        sex:
+          $ref: '#/components/schemas/Sex'
+        neutered:
+          type: boolean
+        in_heat:
+          type:
+          - boolean
+          - 'null'
+          readOnly: true
+          description: '`null` for males; for females, whether today (UTC) is inside a heat period.'
+        cat_friendly:
+          type:
+          - boolean
+          - 'null'
+          description: '`null` means unknown.'
+        weight_kg:
+          type:
+          - number
+          - 'null'
+          description: |
+            Body weight in kilograms, rounded to one decimal place (half away
+            from zero). `null` when unknown.
+        weight:
+          type:
+          - string
+          - 'null'
+          examples:
+          - 12.5kg
+          description: '`weight_kg` formatted as `<value>kg` with one decimal.'
+        owner:
+          $ref: '#/components/schemas/Owner'
+        notes:
+          type:
+          - string
+          - 'null'
+        vaccinated:
+          type: boolean
+          readOnly: true
+          description: True when the animal is fully vaccinated as of today (UTC).
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+    Cat:
+      type: object
+      required:
+      - id
+      - species
+      - name
+      - breed
+      - birth_date
+      - sex
+      - neutered
+      - dog_friendly
+      - weight_kg
+      - weight
+      - owner
+      - notes
+      - vaccinated
+      - created_at
+      - updated_at
+      properties:
+        id:
+          type: string
+          readOnly: true
+        species:
+          type: string
+          const: cat
+        name:
+          type: string
+        breed:
+          type:
+          - string
+          - 'null'
+        birth_date:
+          type:
+          - string
+          - 'null'
+          format: date
+        sex:
+          $ref: '#/components/schemas/Sex'
+        neutered:
+          type: boolean
+        dog_friendly:
+          type: boolean
+        weight_kg:
+          type:
+          - number
+          - 'null'
+          description: |
+            Body weight in kilograms, rounded to one decimal place (half away
+            from zero). `null` when unknown.
+        weight:
+          type:
+          - string
+          - 'null'
+          examples:
+          - 12.5kg
+          description: '`weight_kg` formatted as `<value>kg` with one decimal.'
+        owner:
+          $ref: '#/components/schemas/Owner'
+        notes:
+          type:
+          - string
+          - 'null'
+        vaccinated:
+          type: boolean
+          readOnly: true
+          description: True when the animal is fully vaccinated as of today (UTC).
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+    Animal:
+      oneOf:
+      - $ref: '#/components/schemas/Dog'
+      - $ref: '#/components/schemas/Cat'
+      discriminator:
+        propertyName: species
+        mapping:
+          dog: '#/components/schemas/Dog'
+          cat: '#/components/schemas/Cat'
+    AnimalPage:
+      type: object
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Animal'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `cursor` to get the next page. `null` on the last page.
+    Problem:
+      type: object
+      required:
+      - type
+      - title
+      - status
+      - code
+      properties:
+        type:
+          type: string
+          format: uri-reference
+          description: '`urn:kennel:problem:<code>`.'
+        title:
+          type: string
+          description: Short human-readable summary.
+        status:
+          type: integer
+          description: The HTTP status code, repeated.
+        detail:
+          type: string
+          description: Human-readable explanation of this occurrence.
+        code:
+          type: string
+          description: Machine-readable code. One of `validation_failed`, `not_found`, `vaccination_missing`,
+            `invalid_cursor`, `invalid_placement`, `cage_occupied`, `cage_too_small`, `room_full`, `no_cage_available`,
+            `room_name_taken`, `weight_mismatch`, `heat_conflict`, `not_applicable`, `cage_wrong_species`,
+            `species_immutable`, `compatibility_conflict`, `overlapping_reservation`, `not_booked`, `has_reservations`,
+            `room_has_reservations`, `overlapping_heat_period`.
+        missing:
+          type: array
+          items:
+            $ref: '#/components/schemas/VaccineType'
+          description: Only for `vaccination_missing`.
+        invalid_params:
+          type: array
+          description: 'Only for `validation_failed`: one entry per offending field.'
+          items:
+            type: object
+            required:
+            - name
+            - reason
+            properties:
+              name:
+                type: string
+                description: JSON Pointer-ish path, e.g. `owner.phone`.
+              reason:
+                type: string
+    DateRange:
+      type: object
+      additionalProperties: false
+      required:
+      - start_date
+      - end_date
+      properties:
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+          description: Exclusive.
+    HeatPeriod:
+      type: object
+      required:
+      - id
+      - animal_id
+      - start_date
+      - end_date
+      properties:
+        id:
+          type: string
+          readOnly: true
+        animal_id:
+          type: string
+          readOnly: true
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+    ReservationInput:
+      type: object
+      additionalProperties: false
+      required:
+      - animal_id
+      - start_date
+      - end_date
+      properties:
+        animal_id:
+          type: string
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+          description: Exclusive.
+        room_id:
+          type:
+          - string
+          - 'null'
+        cage_id:
+          type:
+          - string
+          - 'null'
+        dropped_off_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 200
+    Reservation:
+      type: object
+      required:
+      - id
+      - animal_id
+      - start_date
+      - end_date
+      - nights
+      - room_id
+      - cage_id
+      - dropped_off_by
+      - created_at
+      properties:
+        id:
+          type: string
+          readOnly: true
+        animal_id:
+          type: string
+        start_date:
+          type: string
+          format: date
+        end_date:
+          type: string
+          format: date
+        nights:
+          type: integer
+          minimum: 1
+          maximum: 30
+        room_id:
+          type: string
+        cage_id:
+          type: string
+        dropped_off_by:
+          type:
+          - string
+          - 'null'
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+    ReservationPage:
+      type: object
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Reservation'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `cursor` to get the next page. `null` on the last page.

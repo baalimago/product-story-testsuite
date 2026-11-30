@@ -1,0 +1,628 @@
+openapi: 3.1.0
+info:
+  title: Kennel API
+  version: 1.1.1
+  summary: Manage the dogs at a daycare and who is in today.
+  description: |
+    The Kennel API keeps the register of dogs known to the daycare and tracks
+    when each one is dropped off (checked in) and picked up (checked out).
+
+    A dog can be checked in at most once at a time. Every completed or ongoing
+    stay is recorded as a visit.
+
+    From 1.1.0 a dog must be fully vaccinated to be checked in. A dog is
+    fully vaccinated when, for each of `rabies`, `dhpp` and `bordetella`, it
+    has at least one vaccination record whose `expires_on` is today (UTC) or
+    later.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+- url: http://localhost:8080
+security: []
+tags:
+- name: health
+  description: Service readiness.
+- name: dogs
+  description: The register of dogs known to the daycare.
+- name: visits
+  description: Check-in, check-out and visit history.
+- name: vaccinations
+  description: Vaccination records per dog.
+paths:
+  /health:
+    get:
+      tags:
+      - health
+      operationId: getHealth
+      summary: Liveness check
+      responses:
+        '200':
+          description: The service is accepting traffic.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - status
+                properties:
+                  status:
+                    type: string
+                    const: ok
+  /dogs:
+    get:
+      tags:
+      - dogs
+      operationId: listDogs
+      summary: List dogs
+      description: |
+        Returns dogs ordered by `created_at` ascending, one page at a time.
+        Filters combine with AND.
+      responses:
+        '200':
+          description: A page of dogs.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DogPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      - name: vaccinated
+        in: query
+        required: false
+        description: Only dogs whose `vaccinated` matches.
+        schema:
+          type: boolean
+      - name: present
+        in: query
+        required: false
+        description: Only dogs whose `checked_in` matches.
+        schema:
+          type: boolean
+    post:
+      tags:
+      - dogs
+      operationId: createDog
+      summary: Register a dog
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DogInput'
+      responses:
+        '201':
+          description: The dog was registered.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dog'
+          headers:
+            Location:
+              description: URL of the new dog, `/dogs/{dog_id}`.
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /dogs/{dog_id}:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
+    get:
+      tags:
+      - dogs
+      operationId: getDog
+      summary: Get a dog
+      responses:
+        '200':
+          description: The dog.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dog'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags:
+      - dogs
+      operationId: replaceDog
+      summary: Replace a dog's details
+      description: |
+        Replaces all writable fields. Omitted optional fields are cleared.
+        Read-only fields in the body are ignored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DogInput'
+      responses:
+        '200':
+          description: The updated dog.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dog'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags:
+      - dogs
+      operationId: deleteDog
+      summary: Remove a dog from the register
+      description: |
+        A dog that is currently checked in cannot be deleted (`409`, code
+        `dog_checked_in`). Deleting a dog also deletes its visit history.
+      responses:
+        '204':
+          description: The dog was removed.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /dogs/{dog_id}/check-in:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
+    post:
+      tags:
+      - visits
+      operationId: checkInDog
+      summary: Check a dog in
+      description: |
+        Starts a new visit. The request body is optional.
+
+        Fails with `409` and code `already_checked_in` if the dog already has an
+        open visit, and with `409` and code `vaccination_missing` if the dog is not
+        fully vaccinated. For `vaccination_missing`, `details.missing` lists the
+        vaccine types that are absent or expired, in the order `rabies`, `dhpp`,
+        `bordetella`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckInInput'
+      responses:
+        '201':
+          description: The visit that was started.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Visit'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /dogs/{dog_id}/check-out:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
+    post:
+      tags:
+      - visits
+      operationId: checkOutDog
+      summary: Check a dog out
+      description: |
+        Closes the dog's open visit. Fails with `409` and code
+        `not_checked_in` if the dog has no open visit.
+      responses:
+        '200':
+          description: The visit that was closed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Visit'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /dogs/{dog_id}/visits:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
+    get:
+      tags:
+      - visits
+      operationId: listDogVisits
+      summary: List a dog's visits
+      description: Ordered by `checked_in_at` descending (most recent first).
+      responses:
+        '200':
+          description: A page of the dog's visits.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitPage'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+  /dogs/{dog_id}/vaccinations:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
+    get:
+      tags:
+      - vaccinations
+      operationId: listDogVaccinations
+      summary: List a dog's vaccinations
+      description: All records, expired ones included, ordered by `administered_on` descending.
+      responses:
+        '200':
+          description: The dog's vaccinations.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Vaccination'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags:
+      - vaccinations
+      operationId: addDogVaccination
+      summary: Record a vaccination
+      description: '`expires_on` must be after `administered_on`.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VaccinationInput'
+      responses:
+        '201':
+          description: The recorded vaccination.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Vaccination'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /dogs/{dog_id}/vaccinations/{vaccination_id}:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
+    - $ref: '#/components/parameters/VaccinationId'
+    delete:
+      tags:
+      - vaccinations
+      operationId: deleteDogVaccination
+      summary: Delete a vaccination record
+      description: Deleting a record does not affect a visit that is already open.
+      responses:
+        '204':
+          description: The record was deleted.
+        '404':
+          $ref: '#/components/responses/NotFound'
+components:
+  parameters:
+    DogId:
+      name: dog_id
+      in: path
+      required: true
+      schema:
+        type: string
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: Page size. Values outside 1 to 100 are rejected with `400`.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: |
+        Opaque cursor from a previous page's `next_cursor`. An unknown or
+        malformed cursor is rejected with `400` and code `invalid_cursor`.
+      schema:
+        type: string
+    VaccinationId:
+      name: vaccination_id
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    BadRequest:
+      description: The request body or parameters are invalid.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: validation_failed
+            message: name must not be empty
+    NotFound:
+      description: The dog does not exist.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: not_found
+            message: dog 3f2a not found
+    Conflict:
+      description: The request conflicts with the current state.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: already_checked_in
+            message: dog 3f2a is already checked in
+  schemas:
+    Sex:
+      type: string
+      enum:
+      - male
+      - female
+    Owner:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - phone
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        phone:
+          type: string
+          minLength: 1
+          maxLength: 40
+    DogInput:
+      type: object
+      additionalProperties: false
+      required:
+      - name
+      - sex
+      - neutered
+      - owner
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        breed:
+          type:
+          - string
+          - 'null'
+          maxLength: 100
+        birth_date:
+          type:
+          - string
+          - 'null'
+          format: date
+          description: Must not be in the future.
+        sex:
+          $ref: '#/components/schemas/Sex'
+        neutered:
+          type: boolean
+          description: Spayed or neutered.
+        weight_kg:
+          type:
+          - number
+          - 'null'
+          exclusiveMinimum: 0
+          maximum: 120
+          description: Body weight in kilograms.
+        owner:
+          $ref: '#/components/schemas/Owner'
+        notes:
+          type:
+          - string
+          - 'null'
+          maxLength: 2000
+    Dog:
+      type: object
+      required:
+      - id
+      - name
+      - breed
+      - birth_date
+      - sex
+      - neutered
+      - weight_kg
+      - owner
+      - notes
+      - vaccinated
+      - checked_in
+      - created_at
+      - updated_at
+      properties:
+        id:
+          type: string
+          readOnly: true
+        name:
+          type: string
+        breed:
+          type:
+          - string
+          - 'null'
+        birth_date:
+          type:
+          - string
+          - 'null'
+          format: date
+        sex:
+          $ref: '#/components/schemas/Sex'
+        neutered:
+          type: boolean
+        weight_kg:
+          type:
+          - number
+          - 'null'
+          description: |
+            Body weight in kilograms, rounded to one decimal place (half away
+            from zero). `null` when unknown.
+        owner:
+          $ref: '#/components/schemas/Owner'
+        notes:
+          type:
+          - string
+          - 'null'
+        vaccinated:
+          type: boolean
+          readOnly: true
+          description: True when the dog is fully vaccinated as of today (UTC).
+        checked_in:
+          type: boolean
+          readOnly: true
+          description: True while the dog has an open visit.
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+    CheckInInput:
+      type: object
+      additionalProperties: false
+      properties:
+        dropped_off_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 200
+          description: Who brought the dog in, if not the owner.
+    Visit:
+      type: object
+      required:
+      - id
+      - dog_id
+      - checked_in_at
+      - checked_out_at
+      - dropped_off_by
+      properties:
+        id:
+          type: string
+          readOnly: true
+        dog_id:
+          type: string
+          readOnly: true
+        checked_in_at:
+          type: string
+          format: date-time
+        checked_out_at:
+          type:
+          - string
+          - 'null'
+          format: date-time
+          description: '`null` while the visit is open.'
+        dropped_off_by:
+          type:
+          - string
+          - 'null'
+    Error:
+      type: object
+      required:
+      - error
+      - message
+      properties:
+        error:
+          type: string
+          description: Machine-readable code. One of `validation_failed`, `not_found`, `already_checked_in`,
+            `not_checked_in`, `dog_checked_in`, `vaccination_missing`, `invalid_cursor`.
+        message:
+          type: string
+          description: Human-readable explanation.
+        details:
+          type: object
+          description: Extra, code-specific information. Absent when there is none.
+          additionalProperties: true
+    VaccineType:
+      type: string
+      enum:
+      - rabies
+      - dhpp
+      - bordetella
+    VaccinationInput:
+      type: object
+      additionalProperties: false
+      required:
+      - type
+      - administered_on
+      - expires_on
+      properties:
+        type:
+          $ref: '#/components/schemas/VaccineType'
+        administered_on:
+          type: string
+          format: date
+        expires_on:
+          type: string
+          format: date
+    Vaccination:
+      type: object
+      required:
+      - id
+      - dog_id
+      - type
+      - administered_on
+      - expires_on
+      - created_at
+      properties:
+        id:
+          type: string
+          readOnly: true
+        dog_id:
+          type: string
+          readOnly: true
+        type:
+          $ref: '#/components/schemas/VaccineType'
+        administered_on:
+          type: string
+          format: date
+        expires_on:
+          type: string
+          format: date
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+    DogPage:
+      type: object
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Dog'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `cursor` to get the next page. `null` on the last page.
+    VisitPage:
+      type: object
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Visit'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `cursor` to get the next page. `null` on the last page.

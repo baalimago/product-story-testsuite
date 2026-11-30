@@ -13,19 +13,20 @@ info:
     name: MIT
     identifier: MIT
 servers:
-  - url: http://localhost:8080
+- url: http://localhost:8080
 security: []
 tags:
-  - name: health
-    description: Service readiness.
-  - name: dogs
-    description: The register of dogs known to the daycare.
-  - name: visits
-    description: Check-in, check-out and visit history.
+- name: health
+  description: Service readiness.
+- name: dogs
+  description: The register of dogs known to the daycare.
+- name: visits
+  description: Check-in, check-out and visit history.
 paths:
   /health:
     get:
-      tags: [health]
+      tags:
+      - health
       operationId: getHealth
       summary: Liveness check
       responses:
@@ -35,14 +36,16 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [status]
+                required:
+                - status
                 properties:
                   status:
                     type: string
                     const: ok
   /dogs:
     get:
-      tags: [dogs]
+      tags:
+      - dogs
       operationId: listDogs
       summary: List all dogs
       description: Returns every registered dog, ordered by `created_at` ascending.
@@ -56,7 +59,8 @@ paths:
                 items:
                   $ref: '#/components/schemas/Dog'
     post:
-      tags: [dogs]
+      tags:
+      - dogs
       operationId: createDog
       summary: Register a dog
       requestBody:
@@ -68,22 +72,23 @@ paths:
       responses:
         '201':
           description: The dog was registered.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dog'
           headers:
             Location:
               description: URL of the new dog, `/dogs/{dog_id}`.
               schema:
                 type: string
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Dog'
         '400':
           $ref: '#/components/responses/BadRequest'
   /dogs/{dog_id}:
     parameters:
-      - $ref: '#/components/parameters/DogId'
+    - $ref: '#/components/parameters/DogId'
     get:
-      tags: [dogs]
+      tags:
+      - dogs
       operationId: getDog
       summary: Get a dog
       responses:
@@ -96,7 +101,8 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
     put:
-      tags: [dogs]
+      tags:
+      - dogs
       operationId: replaceDog
       summary: Replace a dog's details
       description: |
@@ -120,12 +126,13 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
     delete:
-      tags: [dogs]
+      tags:
+      - dogs
       operationId: deleteDog
       summary: Remove a dog from the register
       description: |
-        A dog that is currently checked in cannot be deleted. Deleting a dog
-        also deletes its visit history.
+        A dog that is currently checked in cannot be deleted (`409`, code
+        `dog_checked_in`). Deleting a dog also deletes its visit history.
       responses:
         '204':
           description: The dog was removed.
@@ -135,9 +142,10 @@ paths:
           $ref: '#/components/responses/Conflict'
   /dogs/{dog_id}/check-in:
     parameters:
-      - $ref: '#/components/parameters/DogId'
+    - $ref: '#/components/parameters/DogId'
     post:
-      tags: [visits]
+      tags:
+      - visits
       operationId: checkInDog
       summary: Check a dog in
       description: |
@@ -164,9 +172,10 @@ paths:
           $ref: '#/components/responses/Conflict'
   /dogs/{dog_id}/check-out:
     parameters:
-      - $ref: '#/components/parameters/DogId'
+    - $ref: '#/components/parameters/DogId'
     post:
-      tags: [visits]
+      tags:
+      - visits
       operationId: checkOutDog
       summary: Check a dog out
       description: |
@@ -185,9 +194,10 @@ paths:
           $ref: '#/components/responses/Conflict'
   /dogs/{dog_id}/visits:
     parameters:
-      - $ref: '#/components/parameters/DogId'
+    - $ref: '#/components/parameters/DogId'
     get:
-      tags: [visits]
+      tags:
+      - visits
       operationId: listDogVisits
       summary: List a dog's visits
       description: Ordered by `checked_in_at` descending (most recent first).
@@ -230,7 +240,7 @@ components:
             error: not_found
             message: dog 3f2a not found
     Conflict:
-      description: The request conflicts with the dog's current state.
+      description: The request conflicts with the current state.
       content:
         application/json:
           schema:
@@ -241,11 +251,15 @@ components:
   schemas:
     Sex:
       type: string
-      enum: [male, female]
+      enum:
+      - male
+      - female
     Owner:
       type: object
       additionalProperties: false
-      required: [name, phone]
+      required:
+      - name
+      - phone
       properties:
         name:
           type: string
@@ -258,17 +272,25 @@ components:
     DogInput:
       type: object
       additionalProperties: false
-      required: [name, sex, neutered, owner]
+      required:
+      - name
+      - sex
+      - neutered
+      - owner
       properties:
         name:
           type: string
           minLength: 1
           maxLength: 100
         breed:
-          type: [string, 'null']
+          type:
+          - string
+          - 'null'
           maxLength: 100
         birth_date:
-          type: [string, 'null']
+          type:
+          - string
+          - 'null'
           format: date
           description: Must not be in the future.
         sex:
@@ -279,22 +301,24 @@ components:
         owner:
           $ref: '#/components/schemas/Owner'
         notes:
-          type: [string, 'null']
+          type:
+          - string
+          - 'null'
           maxLength: 2000
     Dog:
       type: object
       required:
-        - id
-        - name
-        - breed
-        - birth_date
-        - sex
-        - neutered
-        - owner
-        - notes
-        - checked_in
-        - created_at
-        - updated_at
+      - id
+      - name
+      - breed
+      - birth_date
+      - sex
+      - neutered
+      - owner
+      - notes
+      - checked_in
+      - created_at
+      - updated_at
       properties:
         id:
           type: string
@@ -302,9 +326,13 @@ components:
         name:
           type: string
         breed:
-          type: [string, 'null']
+          type:
+          - string
+          - 'null'
         birth_date:
-          type: [string, 'null']
+          type:
+          - string
+          - 'null'
           format: date
         sex:
           $ref: '#/components/schemas/Sex'
@@ -313,7 +341,9 @@ components:
         owner:
           $ref: '#/components/schemas/Owner'
         notes:
-          type: [string, 'null']
+          type:
+          - string
+          - 'null'
         checked_in:
           type: boolean
           readOnly: true
@@ -331,12 +361,19 @@ components:
       additionalProperties: false
       properties:
         dropped_off_by:
-          type: [string, 'null']
+          type:
+          - string
+          - 'null'
           maxLength: 200
           description: Who brought the dog in, if not the owner.
     Visit:
       type: object
-      required: [id, dog_id, checked_in_at, checked_out_at, dropped_off_by]
+      required:
+      - id
+      - dog_id
+      - checked_in_at
+      - checked_out_at
+      - dropped_off_by
       properties:
         id:
           type: string
@@ -348,20 +385,25 @@ components:
           type: string
           format: date-time
         checked_out_at:
-          type: [string, 'null']
+          type:
+          - string
+          - 'null'
           format: date-time
           description: '`null` while the visit is open.'
         dropped_off_by:
-          type: [string, 'null']
+          type:
+          - string
+          - 'null'
     Error:
       type: object
-      required: [error, message]
+      required:
+      - error
+      - message
       properties:
         error:
           type: string
-          description: |
-            Machine-readable code. One of `validation_failed`, `not_found`,
-            `already_checked_in`, `not_checked_in`, `dog_checked_in`.
+          description: Machine-readable code. One of `validation_failed`, `not_found`, `already_checked_in`,
+            `not_checked_in`, `dog_checked_in`.
         message:
           type: string
           description: Human-readable explanation.
