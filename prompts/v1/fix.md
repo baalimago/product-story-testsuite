@@ -6,4 +6,4 @@ the request sent and the response expected and received.
 
 Fix the service so it follows the spec. Fix causes, not individual tests:
 the report is a sample, and the hidden suite checks more than it shows. The
-contract in `TASK.md` still applies. When you are done, stop.
+rules in `TASK.md` still apply. When you are done, stop.

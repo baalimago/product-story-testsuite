@@ -78,8 +78,8 @@ type runner struct {
 	harness    harness.Harness
 	auth       harness.Auth
 	prompts    Prompts
-	langPrompt string
 	langImage  string
+	langName   string // how the task names the language, e.g. "Go 1.27"
 	agentImage string
 
 	mu      sync.Mutex
@@ -169,9 +169,6 @@ func (r *runner) load(ctx context.Context) error {
 	if r.lang, err = sandbox.LoadLanguage(r.root.Languages, r.cfg.Language); err != nil {
 		return err
 	}
-	if b, err := os.ReadFile(filepath.Join(r.lang.Dir, "prompt.md")); err == nil {
-		r.langPrompt = strings.TrimSpace(string(b))
-	}
 	if r.harness, err = harness.Load(r.root.Harnesses, r.cfg.Harness); err != nil {
 		return err
 	}
@@ -204,6 +201,9 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 		return err
 	}
 	r.langImage, r.agentImage = r.lang.Image, r.harness.Image(r.lang.Name)
+	if r.langName = sandbox.Label(ctx, r.langImage, "psts.language"); r.langName == "" {
+		r.langName = r.lang.Name
+	}
 	r.rec = Record{
 		PSTS: app.Version, Language: r.lang.Name, Harness: r.harness.Name, Model: r.cfg.Model,
 		Prompts: r.prompts.Version, MaxTokens: r.cfg.MaxTokens, Rounds: r.cfg.Rounds,
@@ -236,7 +236,7 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 	if r.steps, err = os.Create(filepath.Join(r.cfg.Out, "steps.jsonl")); err != nil {
 		return err
 	}
-	r.host = sandbox.Host{User: sandbox.CurrentUser(), Watch: r.watch}
+	r.host = sandbox.Host{Watch: r.watch}
 	r.ws, err = newWorkspace(ctx, filepath.Join(r.cfg.Out, "workspace"))
 	return err
 }
@@ -245,7 +245,7 @@ func (r *runner) harnessVersion(ctx context.Context) string {
 	if len(r.harness.VersionCommand) == 0 {
 		return ""
 	}
-	args := append([]string{"run", "--rm", "--user", sandbox.CurrentUser(), "-e", "HOME=/tmp/home", r.harness.Image(r.lang.Name)}, r.harness.VersionCommand...)
+	args := append([]string{"run", "--rm", r.harness.Image(r.lang.Name)}, r.harness.VersionCommand...)
 	out, err := exec.CommandContext(ctx, "docker", args...).Output()
 	if err != nil {
 		return ""
@@ -307,7 +307,7 @@ func (r *runner) version(ctx context.Context, v suite.Version, prev string) (vr 
 	}()
 	data := PromptData{
 		Version: v.String(), PreviousVersion: prev, First: prev == "",
-		Language: r.lang.Name, LanguagePrompt: r.langPrompt, Rounds: r.cfg.Rounds,
+		Language: r.langName, Rounds: r.cfg.Rounds,
 	}
 	task, err := r.prompts.Task(data)
 	if err != nil {
@@ -376,7 +376,6 @@ func (r *runner) agent(ctx context.Context, v suite.Version, round int, label, p
 	before, _ := r.meter.Total()
 	r.status.Phase(label, r.probe)
 	env := map[string]string{
-		"HOME":               "/tmp/home",
 		r.harness.BaseURLEnv: r.meter.URL(),
 		r.auth.Env:           "psts-dummy-key",
 	}
@@ -385,7 +384,7 @@ func (r *runner) agent(ctx context.Context, v suite.Version, round int, label, p
 	}
 	c, err := sandbox.Run(ctx, sandbox.RunOpts{
 		Image: r.agentImage, Workspace: r.ws.dir, Cmd: r.harness.Argv(prompt, r.cfg.Model),
-		Env: env, User: sandbox.CurrentUser(), CPUs: r.cfg.Agent.CPUs, Memory: r.cfg.Agent.Memory,
+		Env: env, CPUs: r.cfg.Agent.CPUs, Memory: r.cfg.Agent.Memory,
 	})
 	if err != nil {
 		r.status.Done(false, "")
@@ -423,6 +422,9 @@ func (r *runner) agent(ctx context.Context, v suite.Version, round int, label, p
 	})
 	if ctx.Err() != nil {
 		return took, context.Cause(ctx)
+	}
+	if err := sandbox.Chown(ctx, r.langImage, r.ws.dir); err != nil {
+		return took, err
 	}
 	if err := r.ws.commit(ctx, fmt.Sprintf("agent: %s round %d", v, round)); err != nil {
 		return took, err

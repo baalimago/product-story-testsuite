@@ -1,6 +1,6 @@
 # Claude Code on top of a language image (BASE is psts-lang-<language>).
-# The agent runs as the host user with HOME=/tmp/home, so the binary is
-# installed system-wide.
+# The binary is installed system-wide. The agent runs as root, which Claude
+# Code allows with --dangerously-skip-permissions only when IS_SANDBOX is set.
 ARG BASE
 FROM ${BASE}
 ARG CLAUDE_CODE_VERSION=latest

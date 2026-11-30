@@ -17,8 +17,7 @@ A harness is the agent under test. Each folder holds:
 | `auth` | list of `{name, env, header}` ways to authenticate. The real credential is read from `env` on the host and sent by the meter in `header` (`Bearer ` is added for `Authorization`); inside the container `env` holds a dummy. `-auth <name>` picks one; by default the first whose variable is set |
 | `env` | extra env vars for the container |
 
-The agent runs in its own container as the host user, with `HOME=/tmp/home`
-and the workspace mounted at `/workspace`. Its model traffic goes through the
+The agent runs as root in its own container, with the workspace mounted at `/workspace`. Its model traffic goes through the
 meter, which holds the real key and counts tokens.
 
 ## Claude Code: API key or subscription

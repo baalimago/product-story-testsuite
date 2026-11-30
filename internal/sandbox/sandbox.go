@@ -226,11 +226,10 @@ func (c *Container) Remove() Usage {
 	return u
 }
 
-// Host is how grading containers run: as the host user, so everything they
-// write stays removable, with a writable HOME for tool caches.
+// Host is how grading containers run. They run as root, so build.sh may
+// install whatever it needs; Chown hands files back to the host user.
 type Host struct {
-	User string            // "uid:gid"
-	Env  map[string]string // added to every container
+	Env map[string]string // added to every container
 	// Watch, when set, is told about each container as it starts, for live
 	// usage readings.
 	Watch func(*Container)
@@ -240,7 +239,7 @@ type Host struct {
 func CurrentUser() string { return fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()) }
 
 func (h Host) env(extra map[string]string) map[string]string {
-	e := map[string]string{"HOME": "/tmp/home"}
+	e := map[string]string{}
 	for k, v := range h.Env {
 		e[k] = v
 	}
@@ -259,7 +258,7 @@ func (h Host) watch(c *Container) {
 // Build runs ./build.sh in a fresh container. A failure the agent caused is
 // a *StepError carrying the log.
 func (h Host) Build(ctx context.Context, img, dir string, timeout time.Duration) (Usage, error) {
-	c, err := Run(ctx, RunOpts{Image: img, Workspace: dir, Cmd: []string{"./build.sh"}, User: h.User, Env: h.env(nil)})
+	c, err := Run(ctx, RunOpts{Image: img, Workspace: dir, Cmd: []string{"./build.sh"}, Env: h.env(nil)})
 	if err != nil {
 		return Usage{}, err
 	}
@@ -287,7 +286,7 @@ func (h Host) Start(ctx context.Context, img, dir string, limits Limits, env map
 		e[k] = v
 	}
 	c, err := Run(ctx, RunOpts{
-		Image: img, Workspace: dir, Cmd: []string{"./start.sh"}, Env: h.env(e), User: h.User,
+		Image: img, Workspace: dir, Cmd: []string{"./start.sh"}, Env: h.env(e),
 		CPUs: limits.CPUs, Memory: limits.Memory, Publish: true,
 	})
 	if err == nil {
@@ -339,4 +338,29 @@ func randHex(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// Chown gives dir back to the host user after root containers wrote to it,
+// so the host can commit and remove it. It is a no-op when psts runs as root.
+func Chown(ctx context.Context, img, dir string) error {
+	if os.Getuid() == 0 {
+		return nil
+	}
+	out, err := docker(ctx, "run", "--rm", "-v", dir+":/w", "--entrypoint", "chown", img, "-R", CurrentUser(), "/w")
+	if err != nil {
+		return fmt.Errorf("chown %s: %w\n%s", dir, err, tail(out, 10))
+	}
+	return nil
+}
+
+// Label reads one label of an image, or "".
+func Label(ctx context.Context, img, key string) string {
+	out, err := docker(ctx, "image", "inspect", "-f", "{{index .Config.Labels \""+key+"\"}}", img)
+	if err != nil {
+		return ""
+	}
+	if s := strings.TrimSpace(string(out)); s != "<no value>" {
+		return s
+	}
+	return ""
 }

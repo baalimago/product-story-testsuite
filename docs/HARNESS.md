@@ -72,11 +72,15 @@ and `run.json` records which one a run used. See `prompts/README.md`.
 ## Languages and harnesses
 
 ```
-languages/<name>/Dockerfile     toolchain image, tagged psts-lang-<name>
-languages/<name>/prompt.md      the language line of the prompt
+languages/<name>/Dockerfile     toolchain image, tagged psts-lang-<name>;
+                                LABEL psts.language="Go 1.27" names it in the task
 harnesses/<name>/Dockerfile     FROM the language image, adds the harness
 harnesses/<name>/harness.json   how to run it; see harnesses/README.md
 ```
+
+A language is only an environment: the toolchain image the agent works in
+and the service is built and run on. The task says which language to write
+in and nothing else; libraries, frameworks and tools are the agent's choice.
 
 A harness is usable if it can run a prompt to completion non-interactively,
 use a shell, and take its model base URL from an environment variable.
@@ -108,8 +112,9 @@ every second: CPU time, memory now, peak memory, and memory-time (GiB·s).
 cgroup v2 (systemd or cgroupfs driver) and v1 are supported.
 
 **Limits.** The agent: `-agent-cpus 4 -agent-memory 4g -agent-timeout 1h`.
-The graded service: `-cpus 2 -memory 1g`. Every container runs as the host
-user with `HOME=/tmp/home`.
+The graded service: `-cpus 2 -memory 1g`. Containers run as root, so the agent
+and `build.sh` can install anything; psts hands the files back to the host
+user afterwards.
 
 ## Open
 

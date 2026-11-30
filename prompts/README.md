@@ -19,6 +19,5 @@ They are Go `text/template`s. Available fields:
 | `{{.Version}}` | `1.1.0` |
 | `{{.PreviousVersion}}` | `1.0.0`, empty for the first version |
 | `{{.First}}` | true for the first version |
-| `{{.Language}}` | `go` |
-| `{{.LanguagePrompt}}` | contents of `languages/<language>/prompt.md` |
+| `{{.Language}}` | `Go 1.27`: the `psts.language` label of the language image, else the folder name |
 | `{{.Round}}`, `{{.Rounds}}` | feedback round, and how many are allowed |

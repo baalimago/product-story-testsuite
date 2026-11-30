@@ -10,11 +10,11 @@ func TestPromptsRender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := p.Task(PromptData{Version: "1.0.0", First: true, Language: "go", LanguagePrompt: "Use Go."})
+	first, err := p.Task(PromptData{Version: "1.0.0", First: true, Language: "Go 1.27"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	update, err := p.Task(PromptData{Version: "1.1.0", PreviousVersion: "1.0.0", Language: "go", LanguagePrompt: "Use Go."})
+	update, err := p.Task(PromptData{Version: "1.1.0", PreviousVersion: "1.0.0", Language: "Go 1.27"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -23,11 +23,11 @@ func TestPromptsRender(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ name, text, want string }{
-		{"first", first, "implement the Kennel API 1.0.0"},
-		{"first", first, "Use Go."},
+		{"first", first, "build the Kennel API 1.0.0"},
 		{"update", update, "implements version 1.0.0"},
 		{"fix", fix, "round 2 of 3"},
 		{"fix", fix, "REPORT.md"},
+		{"first", first, "in\nGo 1.27"},
 	} {
 		if !strings.Contains(c.text, c.want) {
 			t.Errorf("%s prompt lacks %q:\n%s", c.name, c.want, c.text)

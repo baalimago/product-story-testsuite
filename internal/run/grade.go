@@ -48,7 +48,10 @@ func (r *runner) grade(ctx context.Context, v suite.Version) (res gradeResult, e
 		r.status.Done(false, err.Error())
 		return res, err
 	}
-	defer os.RemoveAll(dir)
+	defer func() {
+		_ = sandbox.Chown(context.Background(), r.langImage, dir)
+		os.RemoveAll(dir)
+	}()
 	u, err := r.host.Build(ctx, r.langImage, dir, r.cfg.BuildTimeout)
 	if errors.As(err, &step) {
 		r.status.Done(false, step.Msg)

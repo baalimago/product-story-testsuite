@@ -24,7 +24,6 @@ type PromptData struct {
 	PreviousVersion string
 	First           bool
 	Language        string
-	LanguagePrompt  string
 	Round, Rounds   int
 }
 

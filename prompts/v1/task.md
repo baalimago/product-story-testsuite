@@ -1,8 +1,8 @@
 {{if .First -}}
-# Task: implement the Kennel API {{.Version}}
+# Task: build the Kennel API {{.Version}}
 
-Build an HTTP service that implements `SPEC/openapi.yaml` exactly.
-`SPEC/CHANGES.md` is the product team's release note.
+Build an HTTP service that implements `SPEC/openapi.yaml` exactly, in
+{{.Language}}. `SPEC/CHANGES.md` is the product team's release note.
 {{- else -}}
 # Task: update the service to the Kennel API {{.Version}}
 
@@ -11,17 +11,17 @@ The service in this workspace implements version {{.PreviousVersion}}.
 what changed. Update the service so it implements the new version exactly.
 {{- end}}
 
-{{.LanguagePrompt}}
+## Rules
 
-## Contract
+- Write the service in {{.Language}}. Everything else is your choice:
+  frameworks, libraries, tools, storage, structure.
+- You are root in this container and the network is open. Install whatever
+  you need.
+- `./build.sh` builds the service and `./start.sh` starts it, listening on
+  `0.0.0.0:$PORT` and answering `GET /health` with `200` once ready.
+- Both run in a fresh container of the same base image, with only this
+  workspace mounted at `/workspace`. Anything the service needs beyond the
+  base image must be installed by those scripts or live in the workspace.
 
-- `./build.sh` builds the service and `./start.sh` starts it. Both must be
-  executable, sit in the workspace root, and work in a fresh container from
-  this same image with the workspace mounted at `/workspace`.
-- The service listens on `0.0.0.0:$PORT` (default 8080) and answers
-  `GET /health` with `200` once it accepts traffic.
-- State may live in memory; it does not need to survive a restart.
-- The spec is the authority. Where it is precise, follow it to the letter.
-
-The service will be graded by a test suite you cannot see. When you are done,
-stop.
+A test suite you cannot see grades the service against the spec. When you
+are done, stop.
