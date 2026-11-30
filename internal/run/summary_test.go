@@ -1,0 +1,36 @@
+package run
+
+import (
+	"testing"
+
+	"github.com/baalimago/product-story-testsuite/internal/results"
+)
+
+func TestSummariseFoldsRounds(t *testing.T) {
+	steps := []results.Step{
+		{Phase: results.PhaseAgent, Round: 0, TokensTotal: 100, Seconds: 10, WorkspaceLines: 50},
+		{Phase: results.PhaseBuild, Round: 0, Seconds: 2},
+		{Phase: results.PhaseTest, Round: 0, TestsPassed: 3, TestsTotal: 10, PeakMemBytes: 5},
+		{Phase: results.PhaseAgent, Round: 1, TokensTotal: 40, Seconds: 4, WorkspaceLines: 60},
+		{Phase: results.PhaseBuild, Round: 1, Seconds: 1},
+		{Phase: results.PhaseTest, Round: 1, OK: true, TestsPassed: 10, TestsTotal: 10, PeakMemBytes: 7},
+	}
+	got := summarise("1.0.0", steps)
+	want := results.Version{
+		Version: "1.0.0", Passed: true, FixRounds: 1, FirstTryPassed: 3, FinalPassed: 10, TestsTotal: 10,
+		TokensTotal: 140, AgentSeconds: 14, BuildSeconds: 3, WorkspaceLines: 60, ServicePeakMem: 7,
+	}
+	if got != want {
+		t.Fatalf("got %+v\nwant %+v", got, want)
+	}
+}
+
+func TestHarnessResult(t *testing.T) {
+	log := "some output\n{\"type\":\"result\",\"total_cost_usd\":1.25,\"num_turns\":42}\n"
+	if cost, turns := harnessResult(log); cost != 1.25 || turns != 42 {
+		t.Fatalf("got %v %v", cost, turns)
+	}
+	if cost, turns := harnessResult("no json here"); cost != 0 || turns != 0 {
+		t.Fatal("parsed something from plain text")
+	}
+}

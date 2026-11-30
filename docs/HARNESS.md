@@ -36,6 +36,9 @@ The default range is the first spec up to the newest version that has tests
 
 ## Output
 
+What each file holds, field by field, and how to chart runs against each
+other: [`docs/RESULTS.md`](RESULTS.md).
+
 The terminal shows one live line, redrawn in place, and one line per finished
 phase:
 
@@ -57,7 +60,7 @@ Results go to `results/<language>-<harness>-<time>/` (`-out`):
 | File | What |
 |------|------|
 | `run.json` | provenance (psts version, prompt version, image digests, harness version, model, limits) and per-version results |
-| `steps.jsonl` | one line per agent turn and per test run: tokens, wall time, CPU, peak memory, memory-time |
+| `steps.jsonl` | one row per phase (agent, build, start, test) of every round: tokens, wall time, CPU, memory, workspace size, test results |
 | `model-calls.jsonl` | one line per model call: path, status, tokens, time. No content. |
 | `reports/<v>-r<round>.md`, `.json` | every test report the agent got, and the full summary |
 | `logs/<v>-r<round>-agent.log` | the harness's output |

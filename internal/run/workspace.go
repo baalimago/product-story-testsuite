@@ -1,6 +1,7 @@
 package run
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -89,4 +90,30 @@ func specVersions(specs string, from, to suite.Version) ([]suite.Version, error)
 	}
 	sort.Slice(vs, func(i, j int) bool { return vs[i].Compare(vs[j]) < 0 })
 	return vs, nil
+}
+
+// stats counts the tracked files of the committed workspace, their lines
+// (text files only) and bytes: the size of what the agent wrote.
+func (w *workspace) stats(ctx context.Context) (files, lines, size int64) {
+	cmd := exec.CommandContext(ctx, "git", "ls-files", "-z")
+	cmd.Dir = w.dir
+	out, err := cmd.Output()
+	if err != nil {
+		return 0, 0, 0
+	}
+	for _, name := range strings.Split(strings.TrimRight(string(out), "\x00"), "\x00") {
+		if name == "" || name == "TASK.md" || name == "REPORT.md" || strings.HasPrefix(name, "SPEC/") {
+			continue // ours, not the agent's
+		}
+		b, err := os.ReadFile(filepath.Join(w.dir, name))
+		if err != nil {
+			continue
+		}
+		files++
+		size += int64(len(b))
+		if !bytes.Contains(b[:min(len(b), 8000)], []byte{0}) {
+			lines += int64(bytes.Count(b, []byte{'\n'}))
+		}
+	}
+	return files, lines, size
 }

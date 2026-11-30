@@ -14,6 +14,7 @@ import (
 	"github.com/baalimago/go_away_boilerplate/pkg/cmd"
 
 	"github.com/baalimago/product-story-testsuite/cmd/grade"
+	"github.com/baalimago/product-story-testsuite/cmd/report"
 	"github.com/baalimago/product-story-testsuite/internal/app"
 )
 
@@ -35,6 +36,7 @@ func Run(ctx context.Context, args []string) int {
 func Commands(name string) map[string]cmd.Command {
 	commands := map[string]cmd.Command{
 		"grade|g":   grade.Command(),
+		"report|r":  report.Command(),
 		"version|v": versionCommand{},
 	}
 	commands["man"] = cmd.NewManCommand(cmd.ManCommandConfig{

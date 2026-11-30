@@ -19,7 +19,7 @@ func TestManPageListsEveryCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Write(page)
-	for _, want := range []string{`.SS "grade|g"`, `.SS "version|v"`, `.SS "man"`} {
+	for _, want := range []string{`.SS "grade|g"`, `.SS "report|r"`, `.SS "version|v"`, `.SS "man"`} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("man page lacks %s", want)
 		}

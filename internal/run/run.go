@@ -20,6 +20,7 @@ import (
 	"github.com/baalimago/product-story-testsuite/internal/app"
 	"github.com/baalimago/product-story-testsuite/internal/harness"
 	"github.com/baalimago/product-story-testsuite/internal/meter"
+	"github.com/baalimago/product-story-testsuite/internal/results"
 	"github.com/baalimago/product-story-testsuite/internal/sandbox"
 	"github.com/baalimago/product-story-testsuite/internal/status"
 	"github.com/baalimago/product-story-testsuite/internal/suite"
@@ -85,59 +86,9 @@ type runner struct {
 	mu      sync.Mutex
 	current *sandbox.Container
 
-	steps *os.File
-	rec   Record
-}
-
-// Record is run.json.
-type Record struct {
-	PSTS           string            `json:"psts"`
-	Language       string            `json:"language"`
-	Harness        string            `json:"harness"`
-	HarnessVersion string            `json:"harness_version"`
-	Model          string            `json:"model,omitempty"`
-	Auth           string            `json:"auth"`
-	Prompts        string            `json:"prompts"`
-	Images         map[string]string `json:"images"`
-	MaxTokens      int64             `json:"max_tokens,omitempty"`
-	Rounds         int               `json:"rounds"`
-	AgentLimits    sandbox.Limits    `json:"agent_limits"`
-	ServiceLimits  sandbox.Limits    `json:"service_limits"`
-	Started        time.Time         `json:"started"`
-	Ended          time.Time         `json:"ended"`
-	Stopped        string            `json:"stopped,omitempty"`
-	Tokens         meter.Tokens      `json:"tokens"`
-	ModelCalls     int64             `json:"model_calls"`
-	AgentCPU       float64           `json:"agent_cpu_seconds"`
-	Versions       []VersionRecord   `json:"versions"`
-}
-
-// VersionRecord is how one spec version went.
-type VersionRecord struct {
-	Version      string       `json:"version"`
-	Passed       bool         `json:"passed"`
-	FixRounds    int          `json:"fix_rounds"`
-	FirstPassed  int          `json:"first_try_passed"`
-	FinalPassed  int          `json:"final_passed"`
-	Total        int          `json:"total"`
-	Tokens       meter.Tokens `json:"tokens"`
-	AgentSeconds float64      `json:"agent_seconds"`
-}
-
-// Step is one line of steps.jsonl.
-type Step struct {
-	Version string       `json:"version"`
-	Round   int          `json:"round"`
-	Phase   string       `json:"phase"`
-	OK      bool         `json:"ok"`
-	Seconds float64      `json:"seconds"`
-	Tokens  meter.Tokens `json:"tokens"`
-	CPU     float64      `json:"cpu_seconds"`
-	PeakMem int64        `json:"peak_mem_bytes"`
-	MemGiBs float64      `json:"mem_gib_seconds"`
-	Passed  int          `json:"passed,omitempty"`
-	Total   int          `json:"total,omitempty"`
-	Detail  string       `json:"detail,omitempty"`
+	stepsFile *os.File
+	steps     []results.Step
+	rec       results.Run
 }
 
 // Run executes the whole run, printing progress to out. It returns
@@ -145,7 +96,7 @@ type Step struct {
 // fails after its fix rounds.
 func Run(ctx context.Context, cfg Config, out *status.Printer) error {
 	r := &runner{cfg: cfg, root: cfg.Root, status: out}
-	if err := r.load(ctx); err != nil {
+	if err := r.load(); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
@@ -154,7 +105,7 @@ func Run(ctx context.Context, cfg Config, out *status.Printer) error {
 		return err
 	}
 	defer r.meter.Close()
-	defer r.steps.Close()
+	defer r.stepsFile.Close()
 
 	err := r.versions(ctx)
 	if cause := context.Cause(ctx); errors.Is(cause, ErrBudget) {
@@ -164,7 +115,7 @@ func Run(ctx context.Context, cfg Config, out *status.Printer) error {
 	return err
 }
 
-func (r *runner) load(ctx context.Context) error {
+func (r *runner) load() error {
 	var err error
 	if r.lang, err = sandbox.LoadLanguage(r.root.Languages, r.cfg.Language); err != nil {
 		return err
@@ -184,11 +135,10 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 		return err
 	}
 	r.auth = auth
-	if err := os.MkdirAll(filepath.Join(r.cfg.Out, "reports"), 0o755); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Join(r.cfg.Out, "logs"), 0o755); err != nil {
-		return err
+	for _, d := range []string{"reports", "logs"} {
+		if err := os.MkdirAll(filepath.Join(r.cfg.Out, d), 0o755); err != nil {
+			return err
+		}
 	}
 
 	r.status.Phase("images", nil)
@@ -204,16 +154,18 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 	if r.langName = sandbox.Label(ctx, r.langImage, "psts.language"); r.langName == "" {
 		r.langName = r.lang.Name
 	}
-	r.rec = Record{
-		PSTS: app.Version, Language: r.lang.Name, Harness: r.harness.Name, Model: r.cfg.Model,
+	r.rec = results.Run{
+		Schema: results.Schema, Run: filepath.Base(r.cfg.Out), PSTS: app.Version,
+		Language: r.lang.Name, LanguageName: r.langName, Harness: r.harness.Name,
+		HarnessVersion: r.harnessVersion(ctx), Model: r.cfg.Model, Auth: r.auth.Name,
 		Prompts: r.prompts.Version, MaxTokens: r.cfg.MaxTokens, Rounds: r.cfg.Rounds,
-		AgentLimits: r.cfg.Agent, ServiceLimits: r.cfg.Service, Started: time.Now().UTC(),
+		AgentCPUs: r.cfg.Agent.CPUs, AgentMemory: r.cfg.Agent.Memory,
+		ServiceCPUs: r.cfg.Service.CPUs, ServiceMemory: r.cfg.Service.Memory,
+		Started: time.Now().UTC(),
 		Images: map[string]string{
 			r.langImage:  sandbox.ImageID(ctx, r.langImage),
 			r.agentImage: sandbox.ImageID(ctx, r.agentImage),
 		},
-		HarnessVersion: r.harnessVersion(ctx),
-		Auth:           r.auth.Name,
 	}
 	r.status.Done(true, r.agentImage+"  "+r.rec.HarnessVersion)
 
@@ -233,7 +185,7 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 	if err != nil {
 		return err
 	}
-	if r.steps, err = os.Create(filepath.Join(r.cfg.Out, "steps.jsonl")); err != nil {
+	if r.stepsFile, err = os.Create(filepath.Join(r.cfg.Out, "steps.jsonl")); err != nil {
 		return err
 	}
 	r.host = sandbox.Host{Watch: r.watch}
@@ -298,30 +250,26 @@ func (r *runner) versions(ctx context.Context) error {
 
 // version takes the agent through one spec version: the task, then fix
 // rounds while tests fail.
-func (r *runner) version(ctx context.Context, v suite.Version, prev string) (vr VersionRecord, err error) {
-	vr.Version = v.String()
-	tokensBefore, _ := r.meter.Total()
-	defer func() {
-		after, _ := r.meter.Total()
-		vr.Tokens = sub(after, tokensBefore)
-	}()
+func (r *runner) version(ctx context.Context, v suite.Version, prev string) (results.Version, error) {
+	first := len(r.steps)
+	summary := func() results.Version { return summarise(v.String(), r.steps[first:]) }
 	data := PromptData{
 		Version: v.String(), PreviousVersion: prev, First: prev == "",
 		Language: r.langName, Rounds: r.cfg.Rounds,
 	}
 	task, err := r.prompts.Task(data)
 	if err != nil {
-		return vr, err
+		return summary(), err
 	}
 	if err := r.ws.putSpec(r.root.Specs, v); err != nil {
-		return vr, err
+		return summary(), err
 	}
 	r.ws.remove("REPORT.md")
 	if err := r.ws.write("TASK.md", task); err != nil {
-		return vr, err
+		return summary(), err
 	}
 	if err := r.ws.commit(ctx, "psts: spec "+v.String()); err != nil {
-		return vr, err
+		return summary(), err
 	}
 
 	prompt := task
@@ -330,50 +278,39 @@ func (r *runner) version(ctx context.Context, v suite.Version, prev string) (vr 
 		if round > 0 {
 			label = fmt.Sprintf("%s  fix %d/%d", v, round, r.cfg.Rounds)
 		}
-		secs, err := r.agent(ctx, v, round, label, prompt)
-		vr.AgentSeconds += secs
-		if err != nil {
-			return vr, err
+		if err := r.agent(ctx, v, round, label, prompt); err != nil {
+			return summary(), err
 		}
-		g, err := r.grade(ctx, v)
+		g, err := r.grade(ctx, v, round)
 		if err != nil {
-			return vr, err
+			return summary(), err
 		}
 		name := fmt.Sprintf("%s-r%d", v, round)
 		_ = os.WriteFile(filepath.Join(r.cfg.Out, "reports", name+".md"), []byte(g.Report), 0o644)
 		if b, err := json.MarshalIndent(g.Summary, "", "  "); err == nil {
 			_ = os.WriteFile(filepath.Join(r.cfg.Out, "reports", name+".json"), b, 0o644)
 		}
-		r.step(Step{
-			Version: v.String(), Round: round, Phase: "test", OK: g.passed(),
-			Passed: g.Summary.Passed, Total: g.Summary.Total, Detail: g.Setup,
-			CPU: g.Usage.CPU.Seconds(), PeakMem: g.Usage.PeakMem, MemGiBs: g.Usage.MemTime,
-		})
-		if round == 0 {
-			vr.FirstPassed = g.Summary.Passed
-		}
-		vr.FinalPassed, vr.Total, vr.FixRounds, vr.Passed = g.Summary.Passed, g.Summary.Total, round, g.passed()
 		if g.passed() || round == r.cfg.Rounds {
-			return vr, nil
+			return summary(), nil
 		}
 
 		data.Round = round + 1
 		if prompt, err = r.prompts.Fix(data); err != nil {
-			return vr, err
+			return summary(), err
 		}
 		if err := r.ws.write("REPORT.md", g.Report); err != nil {
-			return vr, err
+			return summary(), err
 		}
 		if err := r.ws.commit(ctx, fmt.Sprintf("psts: report %s round %d", v, round)); err != nil {
-			return vr, err
+			return summary(), err
 		}
 	}
 }
 
 // agent runs the harness once in a fresh container on the workspace.
-func (r *runner) agent(ctx context.Context, v suite.Version, round int, label, prompt string) (float64, error) {
+func (r *runner) agent(ctx context.Context, v suite.Version, round int, label, prompt string) error {
 	start := time.Now()
-	before, _ := r.meter.Total()
+	before, callsBefore := r.meter.Total()
 	r.status.Phase(label, r.probe)
 	env := map[string]string{
 		r.harness.BaseURLEnv: r.meter.URL(),
@@ -388,14 +325,14 @@ func (r *runner) agent(ctx context.Context, v suite.Version, round int, label, p
 	})
 	if err != nil {
 		r.status.Done(false, "")
-		return 0, err
+		return err
 	}
 	r.watch(c)
 	actx, cancel := context.WithTimeout(ctx, r.cfg.AgentTimeout)
 	code, werr := c.Wait(actx)
 	cancel()
-	logName := fmt.Sprintf("%s-r%d-agent.log", v, round)
-	_ = os.WriteFile(filepath.Join(r.cfg.Out, "logs", logName), []byte(c.Logs(1_000_000)), 0o644)
+	log := c.Logs(1_000_000)
+	_ = os.WriteFile(filepath.Join(r.cfg.Out, "logs", fmt.Sprintf("%s-r%d-agent.log", v, round)), []byte(log), 0o644)
 	u := c.Remove()
 	r.watch(nil)
 
@@ -403,33 +340,105 @@ func (r *runner) agent(ctx context.Context, v suite.Version, round int, label, p
 	delta := sub(after, before)
 	ok := werr == nil && code == 0
 	detail := fmt.Sprintf("%s tok  %s", status.Count(delta.Total()), usageLine(u))
+	why := ""
 	switch {
 	case errors.Is(context.Cause(ctx), ErrBudget):
-		detail = "stop-loss: token budget spent  " + detail
+		why = "stop-loss: token budget spent"
 	case ctx.Err() != nil:
-		detail = "interrupted  " + detail
+		why = "interrupted"
 	case werr != nil:
-		detail = fmt.Sprintf("timed out after %s  %s", r.cfg.AgentTimeout, detail)
+		why = fmt.Sprintf("timed out after %s", r.cfg.AgentTimeout)
 	case code != 0:
-		detail = fmt.Sprintf("exit %d  %s", code, detail)
+		why = fmt.Sprintf("exit %d", code)
+	}
+	if why != "" {
+		detail = why + "  " + detail
 	}
 	r.status.Done(ok, detail)
-	took := time.Since(start).Seconds()
-	r.rec.AgentCPU += u.CPU.Seconds()
-	r.step(Step{
-		Version: v.String(), Round: round, Phase: "agent", OK: ok, Seconds: took, Tokens: delta,
-		CPU: u.CPU.Seconds(), PeakMem: u.PeakMem, MemGiBs: u.MemTime, Detail: fmt.Sprintf("exit %d, %d model calls so far", code, calls),
-	})
+
+	s := r.newStep(v, round, results.PhaseAgent, start)
+	s.OK, s.ExitCode, s.Detail = ok, code, why
+	s.TokensInput, s.TokensOutput = delta.Input, delta.Output
+	s.TokensCacheWrite, s.TokensCacheRead, s.TokensTotal = delta.CacheWrite, delta.CacheRead, delta.Total()
+	s.ModelCalls = calls - callsBefore
+	setUsage(&s, u)
+	s.HarnessCostUSD, s.HarnessTurns = harnessResult(log)
+
 	if ctx.Err() != nil {
-		return took, context.Cause(ctx)
+		r.step(s)
+		return context.Cause(ctx)
 	}
 	if err := sandbox.Chown(ctx, r.langImage, r.ws.dir); err != nil {
-		return took, err
+		return err
 	}
 	if err := r.ws.commit(ctx, fmt.Sprintf("agent: %s round %d", v, round)); err != nil {
-		return took, err
+		return err
 	}
-	return took, nil
+	s.WorkspaceFiles, s.WorkspaceLines, s.WorkspaceBytes = r.ws.stats(ctx)
+	r.step(s)
+	return nil
+}
+
+// newStep starts a steps.jsonl row with the run's identity filled in.
+func (r *runner) newStep(v suite.Version, round int, phase string, start time.Time) results.Step {
+	return results.Step{
+		Schema: results.Schema, Run: r.rec.Run, Language: r.rec.Language, Harness: r.rec.Harness,
+		Model: r.rec.Model, Version: v.String(), Round: round, Phase: phase,
+		Started: start.UTC(), Seconds: time.Since(start).Seconds(),
+	}
+}
+
+// step records a row, in memory and on disk at once, so a killed run keeps
+// what it did.
+func (r *runner) step(s results.Step) {
+	r.steps = append(r.steps, s)
+	b, _ := json.Marshal(s)
+	fmt.Fprintf(r.stepsFile, "%s\n", b)
+}
+
+// harnessResult reads the cost and turn count a harness prints about itself
+// as its last JSON line (Claude Code's --output-format json does).
+func harnessResult(log string) (float64, int64) {
+	lines := strings.Split(strings.TrimSpace(log), "\n")
+	for i := len(lines) - 1; i >= 0 && i >= len(lines)-20; i-- {
+		var res struct {
+			Cost  float64 `json:"total_cost_usd"`
+			Turns int64   `json:"num_turns"`
+		}
+		if l := strings.TrimSpace(lines[i]); strings.HasPrefix(l, "{") && json.Unmarshal([]byte(l), &res) == nil {
+			return res.Cost, res.Turns
+		}
+	}
+	return 0, 0
+}
+
+// summarise folds one version's steps into its summary.
+func summarise(version string, steps []results.Step) results.Version {
+	vr := results.Version{Version: version}
+	for _, s := range steps {
+		switch s.Phase {
+		case results.PhaseAgent:
+			vr.TokensTotal += s.TokensTotal
+			vr.ModelCalls += s.ModelCalls
+			vr.HarnessCostUSD += s.HarnessCostUSD
+			vr.AgentSeconds += s.Seconds
+			vr.AgentCPUSeconds += s.CPUSeconds
+			if s.WorkspaceLines > 0 {
+				vr.WorkspaceLines = s.WorkspaceLines
+			}
+		case results.PhaseBuild:
+			vr.BuildSeconds += s.Seconds
+		case results.PhaseTest:
+			if s.Round == 0 {
+				vr.FirstTryPassed = s.TestsPassed
+			}
+			vr.FinalPassed, vr.TestsTotal, vr.FixRounds, vr.Passed = s.TestsPassed, s.TestsTotal, s.Round, s.OK
+			if s.PeakMemBytes > vr.ServicePeakMem {
+				vr.ServicePeakMem = s.PeakMemBytes
+			}
+		}
+	}
+	return vr
 }
 
 func (r *runner) watch(c *sandbox.Container) {
@@ -466,30 +475,37 @@ func usageLine(u sandbox.Usage) string {
 	return fmt.Sprintf("cpu %s  peak %s", status.Duration(u.CPU), status.Bytes(u.PeakMem))
 }
 
-func (r *runner) step(s Step) {
-	b, _ := json.Marshal(s)
-	fmt.Fprintf(r.steps, "%s\n", b)
-}
-
 // finish writes run.json and prints the summary.
 func (r *runner) finish(err error) {
-	r.rec.Ended = time.Now().UTC()
-	r.rec.Tokens, r.rec.ModelCalls = r.meter.Total()
+	rec := &r.rec
+	rec.Ended = time.Now().UTC()
+	rec.Seconds = rec.Ended.Sub(rec.Started).Seconds()
+	t, calls := r.meter.Total()
+	rec.TokensInput, rec.TokensOutput, rec.TokensCacheWrite, rec.TokensCacheRead = t.Input, t.Output, t.CacheWrite, t.CacheRead
+	rec.TokensTotal, rec.ModelCalls = t.Total(), calls
+	rec.VersionsPassed, rec.HarnessCostUSD, rec.AgentSeconds, rec.AgentCPUSeconds = 0, 0, 0, 0
+	for _, v := range rec.Versions {
+		if v.Passed {
+			rec.VersionsPassed++
+		}
+		rec.HarnessCostUSD += v.HarnessCostUSD
+		rec.AgentSeconds += v.AgentSeconds
+		rec.AgentCPUSeconds += v.AgentCPUSeconds
+	}
 	switch {
 	case errors.Is(err, ErrBudget):
-		r.rec.Stopped = "token budget spent"
+		rec.Stopped = "token budget spent"
 	case err != nil && !errors.Is(err, ErrNotPass):
-		r.rec.Stopped = err.Error()
+		rec.Stopped = err.Error()
 	}
-	if b, jerr := json.MarshalIndent(r.rec, "", "  "); jerr == nil {
+	if b, jerr := json.MarshalIndent(rec, "", "  "); jerr == nil {
 		_ = os.WriteFile(filepath.Join(r.cfg.Out, "run.json"), b, 0o644)
 	}
 	r.status.Println("")
-	writeSummary(r.status, r.rec, r.status.Elapsed(), r.cfg.Out)
+	writeSummary(r.status, *rec, r.cfg.Out)
 }
 
-func writeSummary(p *status.Printer, rec Record, took time.Duration, out string) {
-	passed := 0
+func writeSummary(p *status.Printer, rec results.Run, out string) {
 	for _, v := range rec.Versions {
 		how := "fails"
 		switch {
@@ -498,15 +514,13 @@ func writeSummary(p *status.Printer, rec Record, took time.Duration, out string)
 		case v.Passed:
 			how = fmt.Sprintf("passes after %d fix round%s", v.FixRounds, plural(v.FixRounds))
 		}
-		if v.Passed {
-			passed++
-		}
 		p.Println(fmt.Sprintf("  %-7s %-28s %3d/%-3d  first try %3d/%-3d  %7s tok", v.Version, how,
-			v.FinalPassed, v.Total, v.FirstPassed, v.Total, status.Count(v.Tokens.Total())))
+			v.FinalPassed, v.TestsTotal, v.FirstTryPassed, v.TestsTotal, status.Count(v.TokensTotal)))
 	}
 	line := fmt.Sprintf("%d of %d versions pass in %s · %s tokens over %d calls · agent cpu %s",
-		passed, len(rec.Versions), status.Duration(took), status.Count(rec.Tokens.Total()), rec.ModelCalls,
-		status.Duration(time.Duration(rec.AgentCPU*float64(time.Second))))
+		rec.VersionsPassed, len(rec.Versions), status.Duration(time.Duration(rec.Seconds*float64(time.Second))),
+		status.Count(rec.TokensTotal), rec.ModelCalls,
+		status.Duration(time.Duration(rec.AgentCPUSeconds*float64(time.Second))))
 	if rec.Stopped != "" {
 		line = "Stopped: " + rec.Stopped + ". " + line
 	}
@@ -519,4 +533,8 @@ func sub(a, b meter.Tokens) meter.Tokens {
 		Input: a.Input - b.Input, Output: a.Output - b.Output,
 		CacheWrite: a.CacheWrite - b.CacheWrite, CacheRead: a.CacheRead - b.CacheRead,
 	}
+}
+
+func setUsage(s *results.Step, u sandbox.Usage) {
+	s.CPUSeconds, s.PeakMemBytes, s.MemGiBSeconds = u.CPU.Seconds(), u.PeakMem, u.MemTime
 }
