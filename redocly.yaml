@@ -1,0 +1,7 @@
+extends:
+  - recommended
+rules:
+  # Implementations run locally under the harness, never on a public host.
+  no-server-example.com: off
+  # Some operations (health, unfiltered lists) have no client error case.
+  operation-4xx-response: off
