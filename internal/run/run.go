@@ -46,6 +46,7 @@ type Config struct {
 	Language     string
 	Harness      string
 	Model        string
+	Auth         string // harness auth mode; "" = first with a credential on the host
 	Prompt       string // prompts version; "" = latest
 	From, To     string // spec versions; "" = first, and newest with tests
 	Rounds       int    // fix rounds per version
@@ -75,6 +76,7 @@ type runner struct {
 
 	lang       sandbox.Language
 	harness    harness.Harness
+	auth       harness.Auth
 	prompts    Prompts
 	langPrompt string
 	langImage  string
@@ -94,6 +96,7 @@ type Record struct {
 	Harness        string            `json:"harness"`
 	HarnessVersion string            `json:"harness_version"`
 	Model          string            `json:"model,omitempty"`
+	Auth           string            `json:"auth"`
 	Prompts        string            `json:"prompts"`
 	Images         map[string]string `json:"images"`
 	MaxTokens      int64             `json:"max_tokens,omitempty"`
@@ -179,10 +182,11 @@ func (r *runner) load(ctx context.Context) error {
 }
 
 func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) error {
-	key, err := meter.KeyFromEnv(r.harness.APIKeyEnv)
+	auth, key, err := r.harness.PickAuth(r.cfg.Auth)
 	if err != nil {
 		return err
 	}
+	r.auth = auth
 	if err := os.MkdirAll(filepath.Join(r.cfg.Out, "reports"), 0o755); err != nil {
 		return err
 	}
@@ -209,6 +213,7 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 			r.agentImage: sandbox.ImageID(ctx, r.agentImage),
 		},
 		HarnessVersion: r.harnessVersion(ctx),
+		Auth:           r.auth.Name,
 	}
 	r.status.Done(true, r.agentImage+"  "+r.rec.HarnessVersion)
 
@@ -221,7 +226,7 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 		return err
 	}
 	r.meter, err = meter.Start(gw+":0", meter.Config{
-		Upstream: r.harness.Upstream, KeyHeader: r.harness.KeyHeader, Key: key,
+		Upstream: r.harness.Upstream, KeyHeader: auth.Header, Key: key,
 		MaxTokens: r.cfg.MaxTokens, Log: callLog,
 		OnLimit: func() { cancel(ErrBudget) },
 	})
@@ -373,7 +378,7 @@ func (r *runner) agent(ctx context.Context, v suite.Version, round int, label, p
 	env := map[string]string{
 		"HOME":               "/tmp/home",
 		r.harness.BaseURLEnv: r.meter.URL(),
-		r.harness.APIKeyEnv:  "psts-dummy-key",
+		r.auth.Env:           "psts-dummy-key",
 	}
 	for k, val := range r.harness.Env {
 		env[k] = val

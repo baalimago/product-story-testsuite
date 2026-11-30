@@ -19,7 +19,6 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -266,13 +265,4 @@ func num(m map[string]any, key string) int64 {
 func nested(m map[string]any, obj, key string) int64 {
 	inner, _ := m[obj].(map[string]any)
 	return num(inner, key)
-}
-
-// KeyFromEnv reads the real API key from the host environment.
-func KeyFromEnv(name string) (string, error) {
-	k := os.Getenv(name)
-	if k == "" {
-		return "", fmt.Errorf("%s is not set: the meter needs the real API key to forward model calls", name)
-	}
-	return k, nil
 }

@@ -30,6 +30,7 @@ func Command() *command {
 	fs := flag.NewFlagSet("grade", flag.ContinueOnError)
 	fs.StringVar(&c.root, "root", ".", "suite checkout holding specs/, languages/, harnesses/ and prompts/")
 	fs.StringVar(&c.cfg.Model, "model", "", "model passed to the harness; empty for the harness default")
+	fs.StringVar(&c.cfg.Auth, "auth", "", "harness auth mode, e.g. api-key or subscription (default the first with a credential set)")
 	fs.Int64Var(&c.cfg.MaxTokens, "max-tokens", 0, "stop-loss: stop the run once this many tokens are used; 0 = no limit")
 	fs.IntVar(&c.cfg.Rounds, "rounds", 3, "fix rounds per version after failed tests")
 	fs.StringVar(&c.cfg.From, "from", "", "first spec version (default the first)")
@@ -63,15 +64,17 @@ fresh containers from the language image, and the hidden tests run. When
 tests fail the agent gets REPORT.md and up to -rounds fix rounds.
 
 The agent's model traffic goes through a meter on the Docker bridge that
-holds the real API key (read from the harness's key variable, e.g.
-ANTHROPIC_API_KEY) and counts tokens; -max-tokens stops the run when the
-budget is spent. A live status line shows the version, phase, tokens, CPU,
+holds the real credential (an API key, or a subscription token from
+claude setup-token, read from the host environment) and counts tokens;
+-max-tokens stops the run when the budget is spent. -auth picks which
+credential; by default the first one set. A live status line shows the version, phase, tokens, CPU,
 memory and elapsed time.
 
 Results go to -out: run.json, steps.jsonl, model-calls.jsonl, reports/,
 logs/ and the workspace with one commit per step. Exits 1 unless every
 version passes.
 	-model          model passed to the harness (default the harness's own)
+	-auth           api-key or subscription (default the first whose variable is set)
 	-max-tokens     stop-loss on total tokens; 0 = no limit
 	-rounds         fix rounds per version (default 3)
 	-from, -to      spec version range (default first to newest with tests)

@@ -18,9 +18,17 @@ type Config struct {
 	VersionCommand []string          `json:"version_command"`
 	Upstream       string            `json:"upstream"`
 	BaseURLEnv     string            `json:"base_url_env"`
-	APIKeyEnv      string            `json:"api_key_env"`
-	KeyHeader      string            `json:"key_header"`
+	Auth           []Auth            `json:"auth"`
 	Env            map[string]string `json:"env"`
+}
+
+// Auth is one way to authenticate to the upstream. The real credential is
+// read from Env on the host and sent by the meter in Header ("Bearer " is
+// added for Authorization); inside the container Env holds a dummy.
+type Auth struct {
+	Name   string `json:"name"`
+	Env    string `json:"env"`
+	Header string `json:"header"`
 }
 
 // Harness is a loaded harness folder.
@@ -47,8 +55,13 @@ func Load(root, name string) (Harness, error) {
 	switch {
 	case len(h.Command) == 0:
 		return Harness{}, fmt.Errorf("harness %q: harness.json has no command", name)
-	case h.Upstream == "" || h.BaseURLEnv == "" || h.APIKeyEnv == "" || h.KeyHeader == "":
-		return Harness{}, fmt.Errorf("harness %q: harness.json needs upstream, base_url_env, api_key_env and key_header", name)
+	case h.Upstream == "" || h.BaseURLEnv == "" || len(h.Auth) == 0:
+		return Harness{}, fmt.Errorf("harness %q: harness.json needs upstream, base_url_env and auth", name)
+	}
+	for _, a := range h.Auth {
+		if a.Name == "" || a.Env == "" || a.Header == "" {
+			return Harness{}, fmt.Errorf("harness %q: every auth entry needs name, env and header", name)
+		}
 	}
 	return h, nil
 }
@@ -82,4 +95,27 @@ func subst(in []string, prompt, model string) []string {
 		out[i] = r.Replace(a)
 	}
 	return out
+}
+
+// PickAuth returns the auth mode called name and its credential from the
+// host environment. With an empty name, it is the first mode whose variable
+// is set, so a run uses whatever credential the host has.
+func (h Harness) PickAuth(name string) (Auth, string, error) {
+	var names []string
+	for _, a := range h.Auth {
+		names = append(names, a.Name+" ("+a.Env+")")
+		if name != "" && a.Name != name {
+			continue
+		}
+		if v := os.Getenv(a.Env); v != "" {
+			return a, v, nil
+		}
+		if name != "" {
+			return Auth{}, "", fmt.Errorf("-auth %s needs %s set on the host", name, a.Env)
+		}
+	}
+	if name != "" {
+		return Auth{}, "", fmt.Errorf("harness %s has no auth mode %q; it has %s", h.Name, name, strings.Join(names, ", "))
+	}
+	return Auth{}, "", fmt.Errorf("no credential for harness %s: set one of %s", h.Name, strings.Join(names, ", "))
 }

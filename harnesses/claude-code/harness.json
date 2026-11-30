@@ -4,8 +4,10 @@
   "version_command": ["claude", "--version"],
   "upstream": "https://api.anthropic.com",
   "base_url_env": "ANTHROPIC_BASE_URL",
-  "api_key_env": "ANTHROPIC_API_KEY",
-  "key_header": "x-api-key",
+  "auth": [
+    {"name": "api-key", "env": "ANTHROPIC_API_KEY", "header": "x-api-key"},
+    {"name": "subscription", "env": "CLAUDE_CODE_OAUTH_TOKEN", "header": "Authorization"}
+  ],
   "env": {
     "DISABLE_AUTOUPDATER": "1"
   }

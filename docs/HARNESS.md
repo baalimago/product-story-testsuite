@@ -7,6 +7,7 @@ harness, provenance for every number.
 
 ```
 ANTHROPIC_API_KEY=... psts grade go claude-code -max-tokens 5000000
+CLAUDE_CODE_OAUTH_TOKEN=... psts grade go claude-code -auth subscription   # token from claude setup-token
 ```
 
 ## What one run is
@@ -87,7 +88,7 @@ use a shell, and take its model base URL from an environment variable.
 | The suite (tests, future specs) | Only `workspace/` is mounted into the agent's container. |
 | Other runs | One workspace per run; nothing is shared between containers. |
 | The grader | Grading runs in separate containers after the agent has stopped, on a copy of the workspace without `.git`. |
-| Credentials | The agent gets a dummy key. The real key is read from the host environment by the meter only. |
+| Credentials | The agent gets a dummy. The real API key or subscription token (`-auth`) is read from the host environment by the meter only. |
 | The internet | Not yet restricted: the agent container has normal egress (it needs package registries). An allowlisting egress proxy is open work. |
 
 ## Measuring

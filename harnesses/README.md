@@ -14,10 +14,21 @@ A harness is the agent under test. Each folder holds:
 | `version_command` | argv printing the harness version, recorded in `run.json` |
 | `upstream` | the real provider, e.g. `https://api.anthropic.com` |
 | `base_url_env` | env var the harness reads its API base URL from; set to the meter |
-| `api_key_env` | env var holding the API key: read from the host for the meter, set to a dummy inside the container |
-| `key_header` | how the provider wants the key: `x-api-key` or `Authorization` (Bearer) |
+| `auth` | list of `{name, env, header}` ways to authenticate. The real credential is read from `env` on the host and sent by the meter in `header` (`Bearer ` is added for `Authorization`); inside the container `env` holds a dummy. `-auth <name>` picks one; by default the first whose variable is set |
 | `env` | extra env vars for the container |
 
 The agent runs in its own container as the host user, with `HOME=/tmp/home`
 and the workspace mounted at `/workspace`. Its model traffic goes through the
 meter, which holds the real key and counts tokens.
+
+## Claude Code: API key or subscription
+
+```
+ANTHROPIC_API_KEY=sk-ant-… psts grade go claude-code              # API billing
+claude setup-token                                                # once, prints a token
+CLAUDE_CODE_OAUTH_TOKEN=… psts grade go claude-code -auth subscription
+```
+
+Either way the credential stays on the host; the agent sees a dummy and talks
+to the meter. Tokens are counted from the responses in both modes. A
+subscription has usage windows, so a long run can stall on them.
