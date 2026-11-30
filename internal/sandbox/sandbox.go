@@ -1,0 +1,342 @@
+// Package sandbox runs implementations in Docker: it builds a language image,
+// builds a workspace in a fresh container and starts it with fixed limits.
+// It shells out to the docker CLI, so nothing beyond Docker is needed.
+package sandbox
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Port is where every implementation must listen inside its container.
+const Port = "8080"
+
+// Limits are the resources an implementation gets while graded.
+type Limits struct {
+	CPUs   string // e.g. "2"
+	Memory string // e.g. "1g"
+}
+
+// Language is a folder under languages/: a Dockerfile and a prompt line.
+type Language struct {
+	Name  string
+	Dir   string
+	Image string
+}
+
+// LoadLanguage finds languages/<name>.
+func LoadLanguage(root, name string) (Language, error) {
+	dir := filepath.Join(root, name)
+	if _, err := os.Stat(filepath.Join(dir, "Dockerfile")); err != nil {
+		return Language{}, fmt.Errorf("language %q: no Dockerfile in %s", name, dir)
+	}
+	return Language{Name: name, Dir: dir, Image: "psts-lang-" + name}, nil
+}
+
+// BuildImage builds (or reuses from cache) the language image.
+func (l Language) BuildImage(ctx context.Context) error {
+	out, err := docker(ctx, "build", "-q", "-t", l.Image, l.Dir)
+	if err != nil {
+		return fmt.Errorf("build image %s: %w\n%s", l.Image, err, tail(out, 40))
+	}
+	return nil
+}
+
+// StepError is a failure the agent caused and should be told about, such as
+// a missing build.sh or a build that fails. Log is what the agent needs.
+type StepError struct {
+	Step string // "workspace", "build" or "start"
+	Msg  string
+	Log  string
+}
+
+func (e *StepError) Error() string { return e.Step + ": " + e.Msg }
+
+// Copy copies a workspace to a fresh temporary directory, leaving .git out,
+// so grading never sees or changes the agent's working state.
+func Copy(src string) (string, error) {
+	for _, script := range []string{"build.sh", "start.sh"} {
+		info, err := os.Stat(filepath.Join(src, script))
+		if err != nil {
+			return "", &StepError{Step: "workspace", Msg: script + " is missing from the workspace root"}
+		}
+		if info.Mode()&0o111 == 0 {
+			return "", &StepError{Step: "workspace", Msg: script + " is not executable (chmod +x " + script + ")"}
+		}
+	}
+	dst, err := os.MkdirTemp("", "psts-grade-")
+	if err != nil {
+		return "", err
+	}
+	err = filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, path)
+		if rel == ".git" && d.IsDir() {
+			return filepath.SkipDir
+		}
+		target := filepath.Join(dst, rel)
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		switch {
+		case d.IsDir():
+			return os.MkdirAll(target, info.Mode().Perm()|0o700)
+		case info.Mode()&fs.ModeSymlink != 0:
+			link, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(link, target)
+		case info.Mode().IsRegular():
+			b, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(target, b, info.Mode().Perm())
+		}
+		return nil // sockets, devices: not part of a workspace
+	})
+	if err != nil {
+		os.RemoveAll(dst)
+		return "", err
+	}
+	return dst, nil
+}
+
+// RunOpts describes one container.
+type RunOpts struct {
+	Image     string
+	Workspace string // mounted at /workspace, the working directory
+	Cmd       []string
+	Env       map[string]string
+	User      string // "uid:gid"; empty for the image's user
+	CPUs      string // empty for no limit
+	Memory    string
+	Publish   bool // publish Port on a free loopback port
+}
+
+// Container is a started, detached container.
+type Container struct {
+	ID      string
+	BaseURL string // set when published
+	Sampler *Sampler
+}
+
+// Run starts a detached container and begins sampling its cgroup.
+func Run(ctx context.Context, o RunOpts) (*Container, error) {
+	args := []string{
+		"run", "-d", "--name", "psts-" + randHex(6),
+		"-v", o.Workspace + ":/workspace", "-w", "/workspace",
+	}
+	if o.User != "" {
+		args = append(args, "--user", o.User)
+	}
+	if o.CPUs != "" {
+		args = append(args, "--cpus", o.CPUs)
+	}
+	if o.Memory != "" {
+		args = append(args, "--memory", o.Memory, "--memory-swap", o.Memory)
+	}
+	if o.Publish {
+		args = append(args, "-p", "127.0.0.1::"+Port)
+	}
+	for k, v := range o.Env {
+		args = append(args, "-e", k+"="+v)
+	}
+	args = append(args, o.Image)
+	args = append(args, o.Cmd...)
+	out, err := docker(ctx, args...)
+	if err != nil {
+		return nil, fmt.Errorf("start container: %w\n%s", err, tail(out, 20))
+	}
+	c := &Container{ID: strings.TrimSpace(string(out))}
+	c.Sampler = Sample(c.ID, time.Second)
+	if o.Publish {
+		port, err := docker(ctx, "port", c.ID, Port+"/tcp")
+		host := strings.TrimSpace(strings.Split(string(port), "\n")[0])
+		if _, _, perr := net.SplitHostPort(host); err != nil || perr != nil {
+			c.Remove()
+			return nil, fmt.Errorf("find published port: %q", host)
+		}
+		c.BaseURL = "http://" + host
+	}
+	return c, nil
+}
+
+// Wait blocks until the container exits and returns its exit code. When ctx
+// ends first, the container is killed and ctx's error returned.
+func (c *Container) Wait(ctx context.Context) (int, error) {
+	type result struct {
+		out []byte
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		out, err := docker(context.Background(), "wait", c.ID)
+		ch <- result{out, err}
+	}()
+	select {
+	case r := <-ch:
+		if r.err != nil {
+			return -1, fmt.Errorf("docker wait: %w", r.err)
+		}
+		code, _ := strconv.Atoi(strings.TrimSpace(string(r.out)))
+		return code, nil
+	case <-ctx.Done():
+		c.Kill()
+		<-ch
+		return -1, ctx.Err()
+	}
+}
+
+// Running reports whether the container is still up.
+func (c *Container) Running() bool {
+	out, err := docker(context.Background(), "inspect", "-f", "{{.State.Running}}", c.ID)
+	return err == nil && strings.TrimSpace(string(out)) == "true"
+}
+
+// Logs returns the last lines of the container's output.
+func (c *Container) Logs(lines int) string {
+	out, _ := docker(context.Background(), "logs", "--tail", fmt.Sprint(lines), c.ID)
+	return string(out)
+}
+
+// Kill stops the container at once.
+func (c *Container) Kill() { _, _ = docker(context.Background(), "kill", c.ID) }
+
+// Remove stops sampling and deletes the container. It returns the final usage.
+func (c *Container) Remove() Usage {
+	u := c.Sampler.Stop()
+	_, _ = docker(context.Background(), "rm", "-f", c.ID)
+	return u
+}
+
+// Host is how grading containers run: as the host user, so everything they
+// write stays removable, with a writable HOME for tool caches.
+type Host struct {
+	User string            // "uid:gid"
+	Env  map[string]string // added to every container
+	// Watch, when set, is told about each container as it starts, for live
+	// usage readings.
+	Watch func(*Container)
+}
+
+// CurrentUser is the host's "uid:gid".
+func CurrentUser() string { return fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()) }
+
+func (h Host) env(extra map[string]string) map[string]string {
+	e := map[string]string{"HOME": "/tmp/home"}
+	for k, v := range h.Env {
+		e[k] = v
+	}
+	for k, v := range extra {
+		e[k] = v
+	}
+	return e
+}
+
+func (h Host) watch(c *Container) {
+	if h.Watch != nil {
+		h.Watch(c)
+	}
+}
+
+// Build runs ./build.sh in a fresh container. A failure the agent caused is
+// a *StepError carrying the log.
+func (h Host) Build(ctx context.Context, img, dir string, timeout time.Duration) (Usage, error) {
+	c, err := Run(ctx, RunOpts{Image: img, Workspace: dir, Cmd: []string{"./build.sh"}, User: h.User, Env: h.env(nil)})
+	if err != nil {
+		return Usage{}, err
+	}
+	h.watch(c)
+	wctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	code, err := c.Wait(wctx)
+	log := tail([]byte(c.Logs(200)), 60)
+	u := c.Remove()
+	switch {
+	case errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil:
+		return u, &StepError{Step: "build", Msg: fmt.Sprintf("./build.sh did not finish within %s", timeout), Log: log}
+	case err != nil:
+		return u, err
+	case code != 0:
+		return u, &StepError{Step: "build", Msg: fmt.Sprintf("./build.sh failed with exit status %d", code), Log: log}
+	}
+	return u, nil
+}
+
+// Start runs ./start.sh detached with limits and the port published.
+func (h Host) Start(ctx context.Context, img, dir string, limits Limits, env map[string]string) (*Container, error) {
+	e := map[string]string{"PORT": Port}
+	for k, v := range env {
+		e[k] = v
+	}
+	c, err := Run(ctx, RunOpts{
+		Image: img, Workspace: dir, Cmd: []string{"./start.sh"}, Env: h.env(e), User: h.User,
+		CPUs: limits.CPUs, Memory: limits.Memory, Publish: true,
+	})
+	if err == nil {
+		h.watch(c)
+	}
+	return c, err
+}
+
+// Gateway is the address containers on the default bridge reach the host
+// at. Services for containers bind here, never on all interfaces.
+func Gateway(ctx context.Context) (string, error) {
+	out, err := docker(ctx, "network", "inspect", "bridge", "-f", "{{(index .IPAM.Config 0).Gateway}}")
+	if err != nil {
+		return "", fmt.Errorf("find the docker bridge gateway: %w\n%s", err, out)
+	}
+	ip := strings.TrimSpace(string(out))
+	if net.ParseIP(ip) == nil {
+		return "", fmt.Errorf("unexpected docker bridge gateway %q", ip)
+	}
+	return ip, nil
+}
+
+// ImageID returns an image's content digest, for provenance.
+func ImageID(ctx context.Context, img string) string {
+	out, err := docker(ctx, "image", "inspect", "-f", "{{.Id}}", img)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func docker(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	var buf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &buf, &buf
+	err := cmd.Run()
+	return buf.Bytes(), err
+}
+
+func tail(b []byte, n int) string {
+	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	if len(lines) > n {
+		lines = append([]string{fmt.Sprintf("… %d earlier lines", len(lines)-n)}, lines[len(lines)-n:]...)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}

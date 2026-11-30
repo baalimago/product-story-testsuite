@@ -42,7 +42,7 @@ drive a constant arrival rate for 2 min. A run passes when the latency
 percentile stays under the limit and fewer than 0.1 % of requests fail.
 
 **Checkpoints** (numbers are starting proposals, to be calibrated against a
-reference implementation before they are frozen):
+first real runs before they are frozen):
 
 | At version | Scenario | Seed | Load | Limit |
 |------------|----------|------|------|-------|

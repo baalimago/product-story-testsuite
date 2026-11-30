@@ -5,12 +5,9 @@ implementation. They are never shown to an agent; only the report they
 produce is.
 
 ```
-psts grade -version 1.1.0 -base-url http://localhost:8080 \
-          -report report.md -json summary.json
-psts man | man -l -           # the manual
-make check SPEC=1.1.0         # against the reference implementation
-make check-all
-make qa                       # lint, go test (incl. spec lint), check-all
+psts grade go claude-code       # a full run; see docs/HARNESS.md
+psts man | man -l -              # the manual
+make qa                          # lint, go test (incl. spec lint)
 ```
 
 ## Layout
@@ -19,9 +16,9 @@ make qa                       # lint, go test (incl. spec lint), check-all
 |------|------|
 | `internal/suite/` | the framework: registry, version gating, client, assertions, report |
 | `internal/tests/v1/` | tests for 1.x, one file per version that introduced them |
-| `reference/kennel/` | reference implementation; `KENNEL_VERSION` selects behaviour |
 | `main.go`, `internal/cli/` | entry point and command map (go_away_boilerplate `cmd`, with man page) |
-| `cmd/grade/` | the grade command |
+| `cmd/grade/`, `internal/run/` | the grade command and the run loop |
+| `internal/sandbox/`, `internal/meter/` | containers and cgroup sampling; the token-metering model proxy |
 | `internal/speclint/` | the spec lint, run by `go test` |
 
 ## How a test is defined
@@ -65,5 +62,6 @@ scoring.
   (helpers use unique names) and never assert on global counts.
 - Keep dates far from "today" unless the rule is about today.
 - Write assertion text as a bug report: "PUT clears omitted `breed` to null".
-- New tests must pass against `reference/kennel` (`make check-all`), and a
-  deliberately broken reference should fail them.
+- There is no reference implementation: a test is checked by reading it
+  against the spec text. When an agent fails a test, first ask whether the
+  test or the spec is wrong.

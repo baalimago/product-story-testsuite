@@ -10,7 +10,7 @@ benchmark) passes again. For every step we record tokens used, wall time and
 resources (CPU time, memory-time, disk).
 
 - [`docs/ROADMAP.md`](docs/ROADMAP.md): the 10 versions and the benchmark checkpoints
-- [`docs/HARNESS.md`](docs/HARNESS.md): draft design of the harness that runs agents through the story
+- [`docs/HARNESS.md`](docs/HARNESS.md): `psts grade <language> <harness>`, the run that takes an agent through the story
 - [`docs/TESTS.md`](docs/TESTS.md): the hidden test suite (Go) and its failure report
 - [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md): how specs are laid out and what an implementation must honour
 - [`specs/`](specs/): one folder per version, each with `openapi.yaml` and `CHANGES.md`

@@ -1,0 +1,12 @@
+{
+  "command": ["claude", "-p", "{prompt}", "--output-format", "json", "--dangerously-skip-permissions"],
+  "model_args": ["--model", "{model}"],
+  "version_command": ["claude", "--version"],
+  "upstream": "https://api.anthropic.com",
+  "base_url_env": "ANTHROPIC_BASE_URL",
+  "api_key_env": "ANTHROPIC_API_KEY",
+  "key_header": "x-api-key",
+  "env": {
+    "DISABLE_AUTOUPDATER": "1"
+  }
+}

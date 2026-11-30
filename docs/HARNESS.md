@@ -1,177 +1,119 @@
-# Harness design (draft)
+# Harness
 
-Status: proposal for discussion. Borrows the measurement approach from
+`psts grade <language> <harness>` takes one agent harness through the whole
+product story in one language. It borrows the measurement approach from
 beachboxbench (`bbb`): one cgroup per thing measured, an adapter per agent
 harness, provenance for every number.
 
+```
+ANTHROPIC_API_KEY=... psts grade go claude-code -max-tokens 5000000
+```
+
 ## What one run is
 
-A **run** is one `(agent harness, model, language, seed)` taken through all
-ten spec versions in order. A **step** is one version within a run.
-
 ```
-for version in 1.0.0 .. 3.0.0:
-    inject   spec + changelog + prompt into the workspace
-    develop  agent works in a sandbox until it says it's done (or times out)
-    grade    build + start the implementation, run hidden tests over HTTP
-    bench    at checkpoint versions, k6 load test with fixed limits
-    (feedback rounds, if enabled: see decision D1)
-    record   tokens, wall time, CPU, memory, disk, test + bench results
-    snapshot workspace (git commit) -> next step starts from it
-```
-
-Every step starts from the previous step's committed workspace, so the
-agent always adapts its own earlier code, never a clean slate.
-
-## Three planes (same split as bbb)
-
-```
- control plane            measurement plane            subject plane
- (psts orchestrator)      (meter proxy, cgroup         (agent sandbox,
-                           sampler, test runner, k6)    implementation)
+build images      psts-lang-<language>, then psts-<language>-<harness> on top
+start the meter   model proxy on the Docker bridge, holding the real key
+for version in -from .. -to:
+    inject   SPEC/openapi.yaml, SPEC/CHANGES.md, TASK.md      -> commit
+    agent    harness runs TASK.md as its prompt, in its own container -> commit
+    build    ./build.sh in a fresh language container
+    start    ./start.sh with fixed limits, wait for GET /health
+    test     hidden tests over HTTP; report to reports/<v>-r<round>.md
+    while tests fail and rounds are left:
+        REPORT.md + the fix prompt -> agent -> build -> start -> test
+write run.json and the summary
 ```
 
-- **Control plane**: the orchestrator. Never runs inside a sandbox, never
-  mounted into one. Holds specs, tests, benchmarks and results.
-- **Measurement plane**: things that observe the subject from outside: an
-  LLM metering proxy, the cgroup sampler, the hidden test runner and k6.
-- **Subject plane**: the agent's sandbox during *develop*, and the
-  implementation's container during *grade*/*bench*. These are two separate
-  sandboxes, measured separately.
+Every version starts from the previous version's workspace, so the agent
+always adapts its own earlier code. A version that still fails after its
+fix rounds does not stop the run: the next version starts from it, and
+each version is scored separately.
 
-## Injecting a spec
+The default range is the first spec up to the newest version that has tests
+(versions after it would be graded by nothing new).
 
-The workspace is a directory on the host (never tmpfs, same rule as bbb),
-a git repo the orchestrator owns. Before each step the orchestrator writes:
+## Output
 
-```
-workspace/
-  SPEC/openapi.yaml     # current version only
-  SPEC/CHANGES.md       # current version only
-  TASK.md               # the prompt (below)
-  ...                   # the agent's own code from earlier steps
-```
-
-Earlier specs are not kept in `SPEC/` (the agent can read them from its own
-git history if it committed them, which is realistic). Future specs, tests
-and benchmarks never touch the workspace.
-
-`TASK.md` states the contract and nothing else:
-
-> Implement (or update) the service described by `SPEC/openapi.yaml` in
-> **{language}**. `SPEC/CHANGES.md` describes what changed. The service is
-> built with `./build.sh` and started with `./start.sh`, which must listen
-> on `$PORT`. Both scripts are yours to write and must work in this
-> container image. When you are done, stop.
-
-## Grading: the implementation contract
-
-Language-agnostic by convention: the workspace must contain `build.sh` and
-`start.sh`. Grading copies the workspace into a **fresh container from the
-same language image** (no agent, no network), runs `build.sh` (timed and
-metered), then `start.sh`, then polls `GET /health`. The hidden tests and k6
-run in the measurement plane and talk to it over HTTP only.
-
-This means the agent never needs Docker-in-Docker, and "works on my
-machine" is caught: if it only runs because of something the agent did
-interactively, the fresh container fails it.
-
-## Plugging in agent harnesses
-
-Same idea as bbb's `harness.toml`. A harness is benchmarkable if it can run
-a prompt to completion non-interactively and use a shell.
+The terminal shows one live line, redrawn in place, and one line per finished
+phase:
 
 ```
-harnesses/<name>/
-  harness.toml   version (pinned), cmd, oneshot flag/args, env,
-                 how to point it at a base URL + key
-  Dockerfile     FROM a language image, adds the harness binary
+✓ 1.0.0  agent       4m02s  812k tok  cpu 1m20s  peak 620Mi
+✓ 1.0.0  build         13s  cpu 36s  peak 377Mi
+✓ 1.0.0  start        0.2s  healthy
+✗ 1.0.0  test         0.4s  61/74 passed, 5 problems  cpu 0.3s  peak 9Mi
+⠹ 1.0.0  fix 1/3     1m12s of 7m40s │ 1.1M tok (40k in · 90k out · 960k cache) 22% │ cpu 31s · mem 410Mi/620Mi
 ```
 
-Images are `language base` x `harness layer`, e.g. `psts-go:1.23` +
-`claude-code@x.y.z` -> `psts-go-claude-code`. The language base has the
-toolchain and common build tools; the agent may install more (see network).
+The live line has the version and phase, the phase's time and the run's,
+tokens for the whole run (and the share of `-max-tokens`), and CPU and
+memory (now/peak) of the container running now. Without a terminal only
+the finished lines are printed.
+
+Results go to `results/<language>-<harness>-<time>/` (`-out`):
+
+| File | What |
+|------|------|
+| `run.json` | provenance (psts version, prompt version, image digests, harness version, model, limits) and per-version results |
+| `steps.jsonl` | one line per agent turn and per test run: tokens, wall time, CPU, peak memory, memory-time |
+| `model-calls.jsonl` | one line per model call: path, status, tokens, time. No content. |
+| `reports/<v>-r<round>.md`, `.json` | every test report the agent got, and the full summary |
+| `logs/<v>-r<round>-agent.log` | the harness's output |
+| `workspace/` | the agent's git repo, one commit per step |
+
+## Prompts
+
+What the agent is told lives in `prompts/v<N>/` (`task.md`, `fix.md`), as
+templates. Released versions are never edited: a change is a new `v<N+1>`,
+and `run.json` records which one a run used. See `prompts/README.md`.
+
+## Languages and harnesses
+
+```
+languages/<name>/Dockerfile     toolchain image, tagged psts-lang-<name>
+languages/<name>/prompt.md      the language line of the prompt
+harnesses/<name>/Dockerfile     FROM the language image, adds the harness
+harnesses/<name>/harness.json   how to run it; see harnesses/README.md
+```
+
+A harness is usable if it can run a prompt to completion non-interactively,
+use a shell, and take its model base URL from an environment variable.
 
 ## Keeping the agent from peeking
 
 | Leak | Mitigation |
 | --- | --- |
-| The orchestrator repo (tests, future specs) | Only `workspace/` is mounted. The agent container has its own rootfs from the image; nothing else from the host is visible. |
-| Earlier/future results, other runs | One workspace per run; nothing shared between containers. |
-| Internet search for the API | Low risk (made-up domain), but egress goes through a proxy with an allowlist: the model endpoint plus package registries for the language. Every request is logged. |
-| Reading the tests via the grader | The grader runs in a separate container after the agent has stopped. The agent gets no handle on it. |
-| Harness config/credentials of the host | The API key lives in the metering proxy, not the sandbox (see below). |
-
-Docker (or rootless Podman) is enough for this. gVisor (`runsc`) is a
-one-flag upgrade if we want a stronger boundary, which bbb already showed
-working.
+| The suite (tests, future specs) | Only `workspace/` is mounted into the agent's container. |
+| Other runs | One workspace per run; nothing is shared between containers. |
+| The grader | Grading runs in separate containers after the agent has stopped, on a copy of the workspace without `.git`. |
+| Credentials | The agent gets a dummy key. The real key is read from the host environment by the meter only. |
+| The internet | Not yet restricted: the agent container has normal egress (it needs package registries). An allowlisting egress proxy is open work. |
 
 ## Measuring
 
-### Tokens: a metering proxy
+**Tokens.** All model traffic goes through the meter, which listens on the
+Docker bridge gateway (never on all interfaces). It forwards to the
+harness's `upstream` with the real key and counts every `usage` object in
+responses, streamed or not, which covers Anthropic's and OpenAI's APIs.
 
-All model traffic goes through a small proxy we own on the host (or a
-sidecar). The agent gets `BASE_URL=http://meter:port` and a dummy key; the
-proxy holds the real key, forwards, and records per request: input, output,
-cache-read and cache-write tokens, model, latency. This is
-harness-agnostic, works for streaming, and means the agent never sees a
-real credential. It also doubles as the egress choke point for the model.
+**Stop-loss.** With `-max-tokens`, the meter answers `429` once the budget
+is spent, the agent's container is killed, and the run ends with
+`"stopped": "token budget spent"` in `run.json`. Tokens are counted as
+responses arrive, so a run overshoots by at most the calls in flight.
 
-### CPU, memory, disk: cgroups, via the container runtime
+**CPU and memory.** Every container gets its own cgroup; a sampler reads it
+every second: CPU time, memory now, peak memory, and memory-time (GiB·s).
+cgroup v2 (systemd or cgroupfs driver) and v1 are supported.
 
-Not as hardcore as it sounds. Every container already gets its own cgroup
-v2. The sampler reads, at 1 s intervals:
+**Limits.** The agent: `-agent-cpus 4 -agent-memory 4g -agent-timeout 1h`.
+The graded service: `-cpus 2 -memory 1g`. Every container runs as the host
+user with `HOME=/tmp/home`.
 
-- `cpu.stat` `usage_usec`: **CPU time** (delta over the step)
-- `memory.current`: integrated over time gives **memory-time** (GiB·s);
-  `memory.peak` gives the high-water mark
-- `io.stat`: bytes read/written
+## Open
 
-Disk: workspace size before/after (`du`, excluding `.git`) plus the
-container's writable layer (`docker ps --size`) for what the agent
-installed. Build artefacts are counted at grading.
-
-bbb's `cgroup.py` (delegated root, step cgroups, `memory.peak`) covers the
-non-Docker case if we ever run agents as plain processes.
-
-Measured separately per step:
-
-| Phase | Sandbox | Metrics |
-| --- | --- | --- |
-| develop | agent container | tokens, wall, CPU, memory-time, peak mem, disk delta, # model calls |
-| build | grader container | wall, CPU, peak mem, artefact size |
-| grade | grader container | tests passed/failed, startup time to `/health` |
-| bench | grader container, fixed 2 vCPU / 1 GiB | p50/p95/p99, error rate, pass/fail vs. limit, CPU + mem under load |
-
-### Provenance
-
-Same rule as bbb: a number without provenance is a defect. Each run records
-harness + version + image digests, model id, language image digest, spec
-versions, test suite commit, host profile, and the exact argv.
-
-## Output
-
-```
-results/<run-id>/
-  provenance.json
-  steps.jsonl          # one record per step and phase
-  workspace.bundle     # git bundle of the agent's final workspace
-  proxy.jsonl          # every model call (metadata, not content, by default)
-  k6/<version>.json
-```
-
-## Decisions needed
-
-- **D1. Feedback from hidden tests.** Decided in principle: failures are
-  passed back to the agent, as the grouped report from `psts`. Round limit
-  still open. Original options: (a) Blind: the agent only gets the
-  spec and grading happens after. (b) Blind first, then up to N feedback
-  rounds where it gets the failing test names and messages, like a QA bug
-  report, and each round is metered. (c) A `check` tool it can call any
-  time. Proposal: (b) with N = 3, report rounds-to-green as a metric.
-- **D2. What happens after a failed step.** Continue the story with a broken
-  implementation (measures recovery), or stop the run there. Proposal:
-  continue, and score each step separately.
-- **D3. Orchestrator language.** Decided: Go. Tests, benchmarks (vegeta
-  instead of k6) and the harness are one Go module. See `docs/TESTS.md`.
-- **D4. Runtime.** Docker first, `runsc` as an option. Proposal: yes.
+- Load benchmarks at checkpoint versions (vegeta), see `docs/ROADMAP.md`.
+- Egress allowlist for the agent container.
+- Disk use: workspace size and the agent container's writable layer.
+- `runsc` (gVisor) as an option for a stronger boundary.
+- Reporting rounds-to-green and tokens per version across runs.

@@ -1,0 +1,85 @@
+// Package harness loads an agent harness folder (harnesses/<name>).
+package harness
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+)
+
+// Config is harness.json.
+type Config struct {
+	Command        []string          `json:"command"`
+	ModelArgs      []string          `json:"model_args"`
+	VersionCommand []string          `json:"version_command"`
+	Upstream       string            `json:"upstream"`
+	BaseURLEnv     string            `json:"base_url_env"`
+	APIKeyEnv      string            `json:"api_key_env"`
+	KeyHeader      string            `json:"key_header"`
+	Env            map[string]string `json:"env"`
+}
+
+// Harness is a loaded harness folder.
+type Harness struct {
+	Name string
+	Dir  string
+	Config
+}
+
+// Load reads harnesses/<name>.
+func Load(root, name string) (Harness, error) {
+	dir := filepath.Join(root, name)
+	b, err := os.ReadFile(filepath.Join(dir, "harness.json"))
+	if err != nil {
+		return Harness{}, fmt.Errorf("harness %q: %w", name, err)
+	}
+	h := Harness{Name: name, Dir: dir}
+	if err := json.Unmarshal(b, &h.Config); err != nil {
+		return Harness{}, fmt.Errorf("harness %q: harness.json: %w", name, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "Dockerfile")); err != nil {
+		return Harness{}, fmt.Errorf("harness %q: no Dockerfile", name)
+	}
+	switch {
+	case len(h.Command) == 0:
+		return Harness{}, fmt.Errorf("harness %q: harness.json has no command", name)
+	case h.Upstream == "" || h.BaseURLEnv == "" || h.APIKeyEnv == "" || h.KeyHeader == "":
+		return Harness{}, fmt.Errorf("harness %q: harness.json needs upstream, base_url_env, api_key_env and key_header", name)
+	}
+	return h, nil
+}
+
+// Image is the tag of the language+harness image.
+func (h Harness) Image(language string) string { return "psts-" + language + "-" + h.Name }
+
+// BuildImage builds the harness layer on the language image.
+func (h Harness) BuildImage(ctx context.Context, language, base string) error {
+	cmd := exec.CommandContext(ctx, "docker", "build", "-q", "--build-arg", "BASE="+base, "-t", h.Image(language), h.Dir)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("build image %s: %w\n%s", h.Image(language), err, out)
+	}
+	return nil
+}
+
+// Argv is the command for one prompt.
+func (h Harness) Argv(prompt, model string) []string {
+	args := subst(h.Command, prompt, model)
+	if model != "" {
+		args = append(args, subst(h.ModelArgs, prompt, model)...)
+	}
+	return args
+}
+
+func subst(in []string, prompt, model string) []string {
+	r := strings.NewReplacer("{prompt}", prompt, "{model}", model)
+	out := make([]string, len(in))
+	for i, a := range in {
+		out[i] = r.Replace(a)
+	}
+	return out
+}

@@ -128,3 +128,15 @@ func trimList(xs []string, n int) []string {
 	out := append([]string{}, xs[:n]...)
 	return append(out, fmt.Sprintf("and %d more", len(xs)-n))
 }
+
+// WriteSetupFailure renders a report for a run that never reached the tests,
+// because the workspace could not be built or started.
+func WriteSetupFailure(w io.Writer, version, step, msg, log string) {
+	fmt.Fprintf(w, "# Test report for version %s\n\n", version)
+	fmt.Fprintf(w, "No tests ran: the %s step failed.\n\n", step)
+	fmt.Fprintf(w, "## 1. %s\n\n", msg)
+	if strings.TrimSpace(log) != "" {
+		fmt.Fprintf(w, "**Output:**\n\n```\n%s\n```\n\n", strings.TrimRight(log, "\n"))
+	}
+	fmt.Fprintln(w, "The workspace must contain an executable `build.sh` that builds the service and an executable `start.sh` that starts it listening on `$PORT`. Both run in a fresh container from the language image, with the workspace mounted at `/workspace`.")
+}

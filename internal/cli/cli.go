@@ -42,13 +42,13 @@ func Commands(name string) map[string]cmd.Command {
 			return cmd.ManInstaller{
 				Page: cmd.ManPage{
 					Name:        name,
-					Summary:     "run the hidden Kennel API test suite against an implementation",
+					Summary:     "grade agentic coding harnesses on an evolving API",
 					Synopsis:    "<command> [flags]",
 					Version:     manVersion(),
 					Description: description,
 					HomeDir:     os.Getenv("HOME"),
 					Sections: []cmd.ManSection{
-						{Title: "EXIT STATUS", Body: "0 when every selected test passed or a check succeeded,\n1 when a test failed, a spec is invalid, or the arguments are wrong."},
+						{Title: "EXIT STATUS", Body: "0 when every version passed,\n1 when a version failed, the token budget ran out, or the arguments are wrong."},
 						{Title: "SEE ALSO", Body: "docs/TESTS.md, docs/HARNESS.md and docs/ROADMAP.md in the repository."},
 					},
 				},
@@ -64,13 +64,14 @@ func Commands(name string) map[string]cmd.Command {
 	return commands
 }
 
-const description = `psts runs black-box HTTP tests against a running implementation of one
-version of the Kennel API, and writes a Markdown report that groups failures
-by root cause, meant to be handed back to the agent that wrote the
-implementation. Every response is also checked against that version's
-OpenAPI spec.
+const description = `psts takes an agentic coding harness through the product story: ten
+versions of the Kennel API, each a plain OpenAPI file in specs/<version>/.
+For every version the agent implements the change in its own container,
+the result is built, started and checked by hidden black-box tests, and the
+failures go back to the agent, grouped by root cause, for a few fix rounds.
+Tokens, time, CPU and memory are measured throughout.
 
-The specs are plain files in specs/<version>/openapi.yaml.`
+    psts grade go claude-code -max-tokens 5000000`
 
 func binaryName(args []string) string {
 	if len(args) == 0 || args[0] == "" {

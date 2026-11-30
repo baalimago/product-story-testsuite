@@ -26,10 +26,10 @@ func TestManPageListsEveryCommand(t *testing.T) {
 	}
 }
 
-func TestMissingVersionFails(t *testing.T) {
-	status, err := cmd.RunSilent(context.Background(), []string{"psts", "grade"}, Commands("psts"))
-	if status != 1 || err == nil || !strings.Contains(err.Error(), "-version is required") {
-		t.Fatalf("got status %d, err %v; want 1 and a -version error", status, err)
+func TestGradeNeedsLanguageAndHarness(t *testing.T) {
+	status, err := cmd.RunSilent(context.Background(), []string{"psts", "grade", "go"}, Commands("psts"))
+	if status != 1 || err == nil || !strings.Contains(err.Error(), "psts grade <language> <harness>") {
+		t.Fatalf("got status %d, err %v; want 1 and a usage error", status, err)
 	}
 }
 

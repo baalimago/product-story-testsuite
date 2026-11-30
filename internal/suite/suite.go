@@ -111,3 +111,15 @@ func runOne(env *Env, tc Test) (res Result) {
 	tc.Run(t)
 	return
 }
+
+// Latest is the newest version any test starts at: versions after it have no
+// tests of their own yet.
+func Latest() (Version, bool) {
+	var latest Version
+	for _, tc := range registry {
+		if v := MustVersion(tc.Since); v.Compare(latest) > 0 {
+			latest = v
+		}
+	}
+	return latest, len(registry) > 0
+}

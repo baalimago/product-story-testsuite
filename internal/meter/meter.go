@@ -1,0 +1,278 @@
+// Package meter is the model proxy every agent talks to. It forwards
+// requests to the real provider with the real API key (the agent only has a
+// dummy), counts the tokens in every response, streaming or not, and stops
+// forwarding once a token budget is spent.
+//
+// Counting is provider-agnostic: any JSON object named "usage" in a response
+// body or SSE event is read, which covers Anthropic's Messages API and
+// OpenAI's Chat Completions and Responses APIs.
+package meter
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Tokens is a token count, split the way providers bill.
+type Tokens struct {
+	Input      int64 `json:"input"`
+	Output     int64 `json:"output"`
+	CacheWrite int64 `json:"cache_write"`
+	CacheRead  int64 `json:"cache_read"`
+}
+
+// Total is every token the provider processed.
+func (t Tokens) Total() int64 { return t.Input + t.Output + t.CacheWrite + t.CacheRead }
+
+func (t *Tokens) add(o Tokens) {
+	t.Input += o.Input
+	t.Output += o.Output
+	t.CacheWrite += o.CacheWrite
+	t.CacheRead += o.CacheRead
+}
+
+// Config sets up a Meter.
+type Config struct {
+	Upstream  string // e.g. https://api.anthropic.com
+	KeyHeader string // header carrying the key: x-api-key or Authorization
+	Key       string // the real key; "Bearer " is added for Authorization
+	MaxTokens int64  // 0 = no limit
+	// OnLimit is called once, when the budget is spent.
+	OnLimit func()
+	// Log receives one JSON line per model call; may be nil.
+	Log io.Writer
+}
+
+// Meter is a running proxy.
+type Meter struct {
+	cfg      Config
+	srv      *http.Server
+	ln       net.Listener
+	mu       sync.Mutex
+	total    Tokens
+	calls    int64
+	limitHit bool
+	logMu    sync.Mutex
+}
+
+// Start listens on addr (host:port; port 0 picks one) and serves.
+func Start(addr string, cfg Config) (*Meter, error) {
+	up, err := url.Parse(cfg.Upstream)
+	if err != nil || up.Scheme == "" || up.Host == "" {
+		return nil, fmt.Errorf("meter: bad upstream %q", cfg.Upstream)
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("meter: listen on %s: %w", addr, err)
+	}
+	m := &Meter{cfg: cfg, ln: ln}
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) {
+			r.SetURL(up)
+			r.Out.Host = up.Host
+			r.Out.Header.Del("x-api-key")
+			r.Out.Header.Del("Authorization")
+			key := cfg.Key
+			if strings.EqualFold(cfg.KeyHeader, "Authorization") {
+				key = "Bearer " + key
+			}
+			r.Out.Header.Set(cfg.KeyHeader, key)
+			// Plain bodies are easier to count than compressed ones.
+			r.Out.Header.Del("Accept-Encoding")
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			resp.Body = m.counting(resp)
+			return nil
+		},
+		FlushInterval: -1, // stream SSE through as it arrives
+		// An unreachable provider is the agent's problem to report; keep it
+		// off the terminal, where it would break the status line.
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			m.finish(r.URL.Path, http.StatusBadGateway, Tokens{}, 0)
+			http.Error(w, "psts meter: provider unreachable: "+err.Error(), http.StatusBadGateway)
+		},
+	}
+	m.srv = &http.Server{ErrorLog: log.New(io.Discard, "", 0), Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if m.LimitHit() {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			fmt.Fprint(w, `{"type":"error","error":{"type":"rate_limit_error","message":"psts token budget spent; stop now"}}`)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	})}
+	go func() { _ = m.srv.Serve(ln) }()
+	return m, nil
+}
+
+// URL is the base URL agents use.
+func (m *Meter) URL() string { return "http://" + m.ln.Addr().String() }
+
+// Close stops the proxy.
+func (m *Meter) Close() error { return m.srv.Close() }
+
+// Total returns the tokens counted so far, and the number of model calls.
+func (m *Meter) Total() (Tokens, int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.total, m.calls
+}
+
+// LimitHit reports whether the budget is spent.
+func (m *Meter) LimitHit() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.limitHit
+}
+
+// record adds a delta from one response as soon as it is seen, so the budget
+// is enforced while a long stream is still running.
+func (m *Meter) record(delta Tokens) {
+	m.mu.Lock()
+	m.total.add(delta)
+	fire := false
+	if m.cfg.MaxTokens > 0 && !m.limitHit && m.total.Total() >= m.cfg.MaxTokens {
+		m.limitHit, fire = true, true
+	}
+	m.mu.Unlock()
+	if fire && m.cfg.OnLimit != nil {
+		go m.cfg.OnLimit()
+	}
+}
+
+func (m *Meter) finish(path string, status int, t Tokens, took time.Duration) {
+	m.mu.Lock()
+	m.calls++
+	m.mu.Unlock()
+	if m.cfg.Log == nil {
+		return
+	}
+	line, _ := json.Marshal(map[string]any{
+		"at": time.Now().UTC().Format(time.RFC3339Nano), "path": path, "status": status,
+		"tokens": t, "ms": took.Milliseconds(),
+	})
+	m.logMu.Lock()
+	defer m.logMu.Unlock()
+	fmt.Fprintf(m.cfg.Log, "%s\n", line)
+}
+
+// counting wraps a response body: SSE is counted event by event as it
+// streams, anything else when the body ends.
+func (m *Meter) counting(resp *http.Response) io.ReadCloser {
+	start := time.Now()
+	pr, pw := io.Pipe()
+	body := resp.Body
+	sse := strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream")
+	path := resp.Request.URL.Path
+	status := resp.StatusCode
+	go func() {
+		var counter usageCounter
+		var buf bytes.Buffer
+		tee := io.TeeReader(body, pw)
+		if sse {
+			sc := bufio.NewScanner(tee)
+			sc.Buffer(make([]byte, 64<<10), 16<<20)
+			for sc.Scan() {
+				line := sc.Text()
+				if data, ok := strings.CutPrefix(line, "data:"); ok {
+					m.record(counter.observe([]byte(strings.TrimSpace(data))))
+				}
+			}
+			_, _ = io.Copy(io.Discard, tee)
+		} else {
+			_, _ = io.Copy(&buf, io.LimitReader(tee, 64<<20))
+			_, _ = io.Copy(io.Discard, tee)
+			m.record(counter.observe(buf.Bytes()))
+		}
+		body.Close()
+		pw.Close()
+		m.finish(path, status, counter.seen, time.Since(start))
+	}()
+	return pr
+}
+
+// usageCounter turns the usage objects of one response into deltas. Within
+// a response, providers repeat or grow counts (Anthropic's message_start then
+// message_delta), so each field is the maximum seen, and only growth counts.
+type usageCounter struct{ seen Tokens }
+
+func (c *usageCounter) observe(data []byte) Tokens {
+	var v any
+	if json.Unmarshal(data, &v) != nil {
+		return Tokens{}
+	}
+	next := c.seen
+	walkUsage(v, func(u map[string]any) {
+		cacheRead := num(u, "cache_read_input_tokens") + nested(u, "prompt_tokens_details", "cached_tokens") + nested(u, "input_tokens_details", "cached_tokens")
+		input := num(u, "input_tokens") + num(u, "prompt_tokens")
+		if _, openai := u["prompt_tokens"]; openai {
+			input -= nested(u, "prompt_tokens_details", "cached_tokens") // OpenAI's prompt count includes cached
+		} else if _, resp := u["input_tokens_details"]; resp {
+			input -= nested(u, "input_tokens_details", "cached_tokens")
+		}
+		t := Tokens{
+			Input:      input,
+			Output:     num(u, "output_tokens") + num(u, "completion_tokens"),
+			CacheWrite: num(u, "cache_creation_input_tokens"),
+			CacheRead:  cacheRead,
+		}
+		next.Input = max(next.Input, t.Input)
+		next.Output = max(next.Output, t.Output)
+		next.CacheWrite = max(next.CacheWrite, t.CacheWrite)
+		next.CacheRead = max(next.CacheRead, t.CacheRead)
+	})
+	delta := Tokens{
+		Input: next.Input - c.seen.Input, Output: next.Output - c.seen.Output,
+		CacheWrite: next.CacheWrite - c.seen.CacheWrite, CacheRead: next.CacheRead - c.seen.CacheRead,
+	}
+	c.seen = next
+	return delta
+}
+
+func walkUsage(v any, fn func(map[string]any)) {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, child := range x {
+			if u, ok := child.(map[string]any); ok && k == "usage" {
+				fn(u)
+				continue
+			}
+			walkUsage(child, fn)
+		}
+	case []any:
+		for _, child := range x {
+			walkUsage(child, fn)
+		}
+	}
+}
+
+func num(m map[string]any, key string) int64 {
+	f, _ := m[key].(float64)
+	return int64(f)
+}
+
+func nested(m map[string]any, obj, key string) int64 {
+	inner, _ := m[obj].(map[string]any)
+	return num(inner, key)
+}
+
+// KeyFromEnv reads the real API key from the host environment.
+func KeyFromEnv(name string) (string, error) {
+	k := os.Getenv(name)
+	if k == "" {
+		return "", fmt.Errorf("%s is not set: the meter needs the real API key to forward model calls", name)
+	}
+	return k, nil
+}
