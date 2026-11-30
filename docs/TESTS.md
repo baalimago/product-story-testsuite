@@ -1,17 +1,16 @@
 # Hidden tests
 
-Black-box HTTP tests, written in Go, run by `psts test` against a running
+Black-box HTTP tests, written in Go, run by `psts grade` against a running
 implementation. They are never shown to an agent; only the report they
 produce is.
 
 ```
-psts test -version 1.1.0 -base-url http://localhost:8080 \
+psts grade -version 1.1.0 -base-url http://localhost:8080 \
           -report report.md -json summary.json
-psts list -version 1.1.0
 psts man | man -l -           # the manual
 make check SPEC=1.1.0         # against the reference implementation
 make check-all
-make qa                       # lint, unit tests, spec lint, check-all
+make qa                       # lint, go test (incl. spec lint), check-all
 ```
 
 ## Layout
@@ -22,8 +21,8 @@ make qa                       # lint, unit tests, spec lint, check-all
 | `internal/tests/v1/` | tests for 1.x, one file per version that introduced them |
 | `reference/kennel/` | reference implementation; `KENNEL_VERSION` selects behaviour |
 | `main.go`, `internal/cli/` | entry point and command map (go_away_boilerplate `cmd`, with man page) |
-| `cmd/test/`, `cmd/list/`, `cmd/specs/` | one package per command |
-| `internal/speclint/` | `psts specs lint` |
+| `cmd/grade/` | the grade command |
+| `internal/speclint/` | the spec lint, run by `go test` |
 
 ## How a test is defined
 

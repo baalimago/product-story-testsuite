@@ -1,6 +1,6 @@
-// Package test is the psts test command: it runs the hidden tests for one
-// spec version against a running implementation and reports the failures.
-package test
+// Package grade is the psts grade command: it runs the hidden tests for one
+// spec version against an implementation and reports the failures.
+package grade
 
 import (
 	"context"
@@ -33,10 +33,10 @@ type command struct {
 	stdout    io.Writer
 }
 
-// Command returns the test command.
+// Command returns the grade command.
 func Command() *command {
 	c := &command{stdout: os.Stdout}
-	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	fs := flag.NewFlagSet("grade", flag.ContinueOnError)
 	fs.StringVar(&c.version, "version", "", "spec version to test against (required)")
 	fs.StringVar(&c.baseURL, "base-url", "http://localhost:8080", "where the implementation listens")
 	fs.StringVar(&c.specs, "specs", "specs", "directory holding <version>/openapi.yaml")
@@ -51,10 +51,10 @@ func Command() *command {
 
 func (c *command) Flagset() *flag.FlagSet { return c.flagset }
 
-func (c *command) Describe() string { return "run the hidden tests for one version" }
+func (c *command) Describe() string { return "grade an implementation against one spec version" }
 
 func (c *command) Help() string {
-	return `test -version X.Y.Z [-base-url url] [-run regexp] [-report file] [-json file]
+	return `grade -version X.Y.Z [-base-url url] [-run regexp] [-report file] [-json file]
 Runs every test whose [since, until) window holds the version against the
 implementation at -base-url, checking each response against
 <specs>/<version>/openapi.yaml. Prints a Markdown report that groups failures

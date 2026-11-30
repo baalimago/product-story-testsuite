@@ -21,7 +21,7 @@ PORT ?= 18080
 
 GO_SOURCES := go.mod go.sum $(shell find . -path ./$(BUILD_DIR) -prune -o -name '*.go' -print)
 
-.PHONY: all build test lint fmt specs check check-all qa clean
+.PHONY: all build test lint fmt check check-all qa clean
 
 all: qa
 
@@ -33,18 +33,15 @@ $(BIN): $(GO_SOURCES)
 $(REF): $(GO_SOURCES)
 	$(GO) build -trimpath -o $@ ./reference/kennel
 
-# test — the Go unit tests of the suite itself.
+# test — the Go tests of the suite itself, including the spec lint
+# (internal/speclint).
 test:
 	$(GO) test -race -count=1 -timeout=60s ./...
 
-# specs — validate every spec in specs/.
-specs: $(BIN)
-	$(BIN) specs lint
-
-# check — the hidden suite against the reference at one spec version.
+# check — grade the reference implementation at one spec version.
 check: build
 	@PORT=$(PORT) KENNEL_VERSION=$(SPEC) $(REF) >/dev/null 2>&1 & pid=$$!; \
-	$(BIN) test -version $(SPEC) -base-url http://localhost:$(PORT); rc=$$?; \
+	$(BIN) grade -version $(SPEC) -base-url http://localhost:$(PORT); rc=$$?; \
 	kill $$pid; exit $$rc
 
 # check-all — every version the reference covers.
@@ -63,7 +60,7 @@ fmt:
 	$(GOFUMPT) -w -l .
 
 # qa — everything a change must pass.
-qa: lint test specs check-all
+qa: lint test check-all
 
 clean:
 	rm -rf .build

@@ -40,10 +40,10 @@ which is authoritative.
 
 ## Linting
 
-All specs must pass the Go linter: kin-openapi validation plus the suite's
+All specs must pass the spec lint, a Go test: kin-openapi validation plus the suite's
 rules (version matches the folder, `CHANGES.md` exists, unique
 `operationId`s, described tags):
 
 ```
-psts specs lint        # or: make specs
+go test ./internal/speclint    # also part of make test / make qa
 ```

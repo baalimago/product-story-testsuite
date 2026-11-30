@@ -19,7 +19,7 @@ func TestManPageListsEveryCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	out.Write(page)
-	for _, want := range []string{`.SS "test|t"`, `.SS "list|l"`, `.SS "specs|s"`, `.SS "specs|s lint"`, `.SS "man"`} {
+	for _, want := range []string{`.SS "grade|g"`, `.SS "version|v"`, `.SS "man"`} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("man page lacks %s", want)
 		}
@@ -27,7 +27,7 @@ func TestManPageListsEveryCommand(t *testing.T) {
 }
 
 func TestMissingVersionFails(t *testing.T) {
-	status, err := cmd.RunSilent(context.Background(), []string{"psts", "test"}, Commands("psts"))
+	status, err := cmd.RunSilent(context.Background(), []string{"psts", "grade"}, Commands("psts"))
 	if status != 1 || err == nil || !strings.Contains(err.Error(), "-version is required") {
 		t.Fatalf("got status %d, err %v; want 1 and a -version error", status, err)
 	}

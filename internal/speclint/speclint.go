@@ -1,4 +1,4 @@
-// Package speclint checks the spec series: each spec must be valid OpenAPI
+// Package speclint checks the spec series, from go test: each spec must be valid OpenAPI
 // and follow the suite's conventions (docs/CONVENTIONS.md).
 package speclint
 

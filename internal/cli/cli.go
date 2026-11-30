@@ -13,9 +13,7 @@ import (
 
 	"github.com/baalimago/go_away_boilerplate/pkg/cmd"
 
-	"github.com/baalimago/product-story-testsuite/cmd/list"
-	"github.com/baalimago/product-story-testsuite/cmd/specs"
-	"github.com/baalimago/product-story-testsuite/cmd/test"
+	"github.com/baalimago/product-story-testsuite/cmd/grade"
 	"github.com/baalimago/product-story-testsuite/internal/app"
 )
 
@@ -36,9 +34,7 @@ func Run(ctx context.Context, args []string) int {
 // Commands is the command tree, man page included.
 func Commands(name string) map[string]cmd.Command {
 	commands := map[string]cmd.Command{
-		"test|t":    test.Command(),
-		"list|l":    list.Command(),
-		"specs|s":   specs.Command(),
+		"grade|g":   grade.Command(),
 		"version|v": versionCommand{},
 	}
 	commands["man"] = cmd.NewManCommand(cmd.ManCommandConfig{
@@ -74,8 +70,7 @@ by root cause, meant to be handed back to the agent that wrote the
 implementation. Every response is also checked against that version's
 OpenAPI spec.
 
-The specs live in specs/<version>/openapi.yaml; 'psts specs lint' checks
-them.`
+The specs are plain files in specs/<version>/openapi.yaml.`
 
 func binaryName(args []string) string {
 	if len(args) == 0 || args[0] == "" {
