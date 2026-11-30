@@ -34,4 +34,5 @@ migration guide.
 | [`3.0.0`](specs/3.0.0/CHANGES.md) | Customers want to book ahead. Check-in is gone, reservations are in, heat becomes date ranges, and every rule above now has to hold on every night of the stay. End dates are exclusive. |
 
 Specs, tests and benchmarks are held back from the agent: it only ever sees
-the spec for the step it is working on.
+the spec for the step it is working on to deliver that genuine surprise and joy
+we all feel as software engineers when product managers keep the customers happy!
