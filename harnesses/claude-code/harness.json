@@ -9,8 +9,11 @@
     {"name": "subscription", "env": "CLAUDE_CODE_OAUTH_TOKEN", "header": "Authorization"}
   ],
   "feed": "claude-stream-json",
+  "state_dir": "/psts-state",
+  "resume_args": ["--continue"],
   "env": {
     "DISABLE_AUTOUPDATER": "1",
-    "IS_SANDBOX": "1"
+    "IS_SANDBOX": "1",
+    "CLAUDE_CONFIG_DIR": "/psts-state"
   }
 }

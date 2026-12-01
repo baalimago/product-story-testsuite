@@ -26,8 +26,23 @@ for version in -from .. -to:
 write run.json and the summary
 ```
 
-Every version starts from the previous version's workspace, so the agent
-always adapts its own earlier code. A version that still fails after its
+The run is meant to look like real development on one codebase. Every
+version starts from the previous version's workspace, so the agent always
+adapts its own earlier code. psts only replaces the two files in `SPEC/`
+and `TASK.md` (and removes the last `REPORT.md`); everything else is the
+agent's. The old spec is in the workspace's git history, and if the agent
+wants to keep copies of old specs elsewhere in the workspace, that is up to
+it.
+
+The agent is the same teammate throughout. Each turn runs in a new
+container, but the harness's own state (sessions, memory, settings) lives
+in one folder for the whole run (`state_dir` in `harness.json`, kept as
+`agent-state/` in the results), and every turn after the first continues
+the previous session (`resume_args`; `--continue` for Claude Code). So the
+agent remembers what it did for earlier versions and fix rounds, and its
+context, and with it the cache-read tokens, grows over the run.
+
+A version that still fails after its
 fix rounds does not stop the run: the next version starts from it, and
 each version is scored separately.
 
@@ -92,6 +107,7 @@ Results go to `results/<language>-<harness>-<time>/` (`-out`):
 | `reports/<v>-r<round>.md`, `.json` | every test report the agent got, and the full summary |
 | `logs/<v>-r<round>-agent.log` | the harness's output |
 | `workspace/` | the agent's git repo, one commit per step |
+| `agent-state/` | the harness's own state over the run: for Claude Code, the session transcripts and settings |
 
 ## Prompts
 
@@ -119,7 +135,7 @@ use a shell, and take its model base URL from an environment variable.
 
 | Leak | Mitigation |
 | --- | --- |
-| The suite (tests, future specs) | Only `workspace/` is mounted into the agent's container. |
+| The suite (tests, future specs) | Only `workspace/` and the run's own `agent-state/` are mounted into the agent's container. |
 | Other runs | One workspace per run; nothing is shared between containers. |
 | The grader | Grading runs in separate containers after the agent has stopped, on a copy of the workspace without `.git`. |
 | Credentials | The agent gets a dummy. The real API key or subscription token (`-auth`) is read from the host environment by the meter only. |

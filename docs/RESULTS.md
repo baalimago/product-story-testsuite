@@ -26,6 +26,7 @@ spreadsheet.
 | `reports/<v>-r<round>.md`, `.json` | test run | what the agent was told |
 | `logs/<v>-r<round>-agent.log` | agent turn | the harness's own output |
 | `workspace/` | | the agent's git repo, one commit per step |
+| `agent-state/` | | the harness's state, kept for the whole run (Claude Code: session transcripts) |
 
 Every row in `steps.jsonl` carries `run`, `language`, `harness` and
 `model`, so rows from many runs can be concatenated and grouped without

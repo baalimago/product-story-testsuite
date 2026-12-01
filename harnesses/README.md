@@ -16,9 +16,14 @@ A harness is the agent under test. Each folder holds:
 | `base_url_env` | env var the harness reads its API base URL from; set to the meter |
 | `auth` | list of `{name, env, header}` ways to authenticate. The real credential is read from `env` on the host and sent by the meter in `header` (`Bearer ` is added for `Authorization`); inside the container `env` holds a dummy. `-auth <name>` picks one; by default the first whose variable is set |
 | `env` | extra env vars for the container |
+| `state_dir` | where the harness keeps its sessions and memory in the container. psts mounts one folder there for the whole run (`agent-state/` in the results), so every turn sees what earlier turns left. Leave it out for a harness with no state |
+| `resume_args` | added from the second turn on, to continue the previous session (`--continue` for Claude Code) |
 | `feed` | how to read the harness's output for the live activity feed: `claude-stream-json`, or leave it out for plain lines |
 
-The agent runs as root in its own container, with the workspace mounted at `/workspace`. Its model traffic goes through the
+The agent runs as root in a new container every turn, with the workspace
+mounted at `/workspace` and its state folder at `state_dir`. The container
+is thrown away after the turn; the workspace and the state folder are kept
+for the whole run, so the agent continues where it left off. Its model traffic goes through the
 meter, which holds the real key and counts tokens.
 
 ## Claude Code: API key or subscription

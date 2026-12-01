@@ -123,7 +123,8 @@ func Copy(src string) (string, error) {
 // RunOpts describes one container.
 type RunOpts struct {
 	Image     string
-	Workspace string // mounted at /workspace, the working directory
+	Workspace string            // mounted at /workspace, the working directory
+	Mounts    map[string]string // more bind mounts: host dir -> container path
 	Cmd       []string
 	Env       map[string]string
 	User      string // "uid:gid"; empty for the image's user
@@ -144,6 +145,9 @@ func Run(ctx context.Context, o RunOpts) (*Container, error) {
 	args := []string{
 		"run", "-d", "--name", "psts-" + randHex(6),
 		"-v", o.Workspace + ":/workspace", "-w", "/workspace",
+	}
+	for host, path := range o.Mounts {
+		args = append(args, "-v", host+":"+path)
 	}
 	if o.User != "" {
 		args = append(args, "--user", o.User)

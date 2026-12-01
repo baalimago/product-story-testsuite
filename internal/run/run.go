@@ -146,7 +146,7 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 		return err
 	}
 	r.auth = auth
-	for _, d := range []string{"reports", "logs"} {
+	for _, d := range []string{"reports", "logs", "agent-state"} {
 		if err := os.MkdirAll(filepath.Join(r.cfg.Out, d), 0o755); err != nil {
 			return err
 		}
@@ -373,8 +373,15 @@ func (r *runner) agent(ctx context.Context, it *status.Item, v suite.Version, ro
 	for k, val := range r.harness.Env {
 		env[k] = val
 	}
+	// The harness's state lives in one folder for the whole run, so every
+	// turn after the first continues the same session.
+	var mounts map[string]string
+	if r.harness.StateDir != "" {
+		mounts = map[string]string{r.stateDir(): r.harness.StateDir}
+	}
 	c, err := sandbox.Run(ctx, sandbox.RunOpts{
-		Image: r.agentImage, Workspace: r.ws.dir, Cmd: r.harness.Argv(prompt, r.cfg.Model),
+		Image: r.agentImage, Workspace: r.ws.dir, Mounts: mounts,
+		Cmd: r.harness.Argv(prompt, r.cfg.Model, r.hasState()),
 		Env: env, CPUs: r.cfg.Agent.CPUs, Memory: r.cfg.Agent.Memory,
 	})
 	if err != nil {
@@ -442,12 +449,29 @@ func (r *runner) agent(ctx context.Context, it *status.Item, v suite.Version, ro
 	if err := sandbox.Chown(ctx, r.langImage, r.ws.dir); err != nil {
 		return err
 	}
+	if r.harness.StateDir != "" {
+		if err := sandbox.Chown(ctx, r.langImage, r.stateDir()); err != nil {
+			return err
+		}
+	}
 	if err := r.ws.commit(ctx, fmt.Sprintf("agent: %s round %d", v, round)); err != nil {
 		return err
 	}
 	s.WorkspaceFiles, s.WorkspaceLines, s.WorkspaceBytes = r.ws.stats(ctx)
 	r.step(s)
 	return nil
+}
+
+// stateDir holds the harness's own state (sessions, memory) for the run.
+func (r *runner) stateDir() string { return filepath.Join(r.cfg.Out, "agent-state") }
+
+// hasState reports whether an earlier turn left harness state to continue.
+func (r *runner) hasState() bool {
+	if r.harness.StateDir == "" {
+		return false
+	}
+	entries, err := os.ReadDir(r.stateDir())
+	return err == nil && len(entries) > 0
 }
 
 // newStep starts a steps.jsonl row with the run's identity filled in.

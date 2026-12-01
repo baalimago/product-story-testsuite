@@ -33,11 +33,17 @@ func TestClaudeCodeAuthModes(t *testing.T) {
 }
 
 func TestArgv(t *testing.T) {
-	h := Harness{Config: Config{Command: []string{"x", "-p", "{prompt}"}, ModelArgs: []string{"--model", "{model}"}}}
-	if got := strings.Join(h.Argv("do it", ""), " "); got != "x -p do it" {
+	h := Harness{Config: Config{
+		Command: []string{"x", "-p", "{prompt}"}, ModelArgs: []string{"--model", "{model}"},
+		ResumeArgs: []string{"--continue"},
+	}}
+	if got := strings.Join(h.Argv("do it", "", false), " "); got != "x -p do it" {
 		t.Fatalf("no model: %q", got)
 	}
-	if got := strings.Join(h.Argv("do it", "m1"), " "); got != "x -p do it --model m1" {
+	if got := strings.Join(h.Argv("do it", "m1", false), " "); got != "x -p do it --model m1" {
 		t.Fatalf("with model: %q", got)
+	}
+	if got := strings.Join(h.Argv("do it", "m1", true), " "); got != "x -p do it --model m1 --continue" {
+		t.Fatalf("resumed: %q", got)
 	}
 }

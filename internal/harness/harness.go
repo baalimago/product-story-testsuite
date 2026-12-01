@@ -23,6 +23,13 @@ type Config struct {
 	// Feed is how to read the harness's output for the live activity feed:
 	// "claude-stream-json", or "" for plain lines.
 	Feed string `json:"feed"`
+	// StateDir is where the harness keeps its sessions and memory inside
+	// the container. psts mounts one folder there for the whole run, so
+	// state carries over from turn to turn.
+	StateDir string `json:"state_dir"`
+	// ResumeArgs are added from the second turn on, to continue the
+	// session instead of starting a new one.
+	ResumeArgs []string `json:"resume_args"`
 }
 
 // Auth is one way to authenticate to the upstream. The real credential is
@@ -85,11 +92,15 @@ func (h Harness) BuildImage(ctx context.Context, language, base string) error {
 	return nil
 }
 
-// Argv is the command for one prompt.
-func (h Harness) Argv(prompt, model string) []string {
+// Argv is the command for one prompt. resume continues the previous
+// session, for every turn after the first.
+func (h Harness) Argv(prompt, model string, resume bool) []string {
 	args := subst(h.Command, prompt, model)
 	if model != "" {
 		args = append(args, subst(h.ModelArgs, prompt, model)...)
+	}
+	if resume {
+		args = append(args, h.ResumeArgs...)
 	}
 	return args
 }
