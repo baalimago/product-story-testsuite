@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
-	"strings"
 
 	"github.com/baalimago/product-story-testsuite/internal/suite"
 )
@@ -57,10 +56,9 @@ func invoice(t *suite.T, owner any, res ...any) (*suite.Resp, obj) {
 
 func invoiceSeq(t *suite.T, r *suite.Resp, inv obj) int {
 	num := fmt.Sprint(inv["number"])
-	year, n, ok := strings.Cut(num, "-")
-	t.Require(r, "the invoice number is <year>-<six digits>", ok && len(n) == 6, "2027-000042", num)
-	t.Equal(r, "the invoice number starts with this year (UTC)", strconv.Itoa(today().Year()), year)
-	i, _ := strconv.Atoi(n)
+	_, year, i := splitNumber(num)
+	t.Require(r, "the invoice number is <year>-<six digits> (from 3.2.0 after the location's code)", i >= 0 && len(num) >= 11, "2027-000042", num)
+	t.Equal(r, "the invoice number has this year (UTC)", strconv.Itoa(today().Year()), year)
 	return i
 }
 

@@ -133,7 +133,7 @@ func init() {
 			Run: func(t *suite.T) {
 				no := map[string]string{"Authorization": ""}
 				t.Error(t.DoWith("GET", "/animals", nil, no), 401, "unauthorized")
-				t.Error(t.DoWith("POST", "/rooms", obj{"name": uniq("Room"), "cages": []any{obj{"size": "large"}}}, no), 401, "unauthorized")
+				t.Error(t.DoWith("POST", "/rooms", roomBody(t, []any{obj{"size": "large"}}), no), 401, "unauthorized")
 				t.Status(t.DoWith("GET", "/health", nil, no), 200)
 			},
 		},
@@ -164,7 +164,7 @@ func init() {
 			Run: func(t *suite.T) {
 				tok, _ := logIn(t, credentials(t)["staff"])
 				t.Status(t.DoWith("POST", "/animals", animalInput("cat", nil), bearer(tok)), 201)
-				t.Status(t.DoWith("POST", "/rooms", obj{"name": uniq("Room"), "cages": []any{obj{"size": "large"}}}, bearer(tok)), 201)
+				t.Status(t.DoWith("POST", "/rooms", roomBody(t, []any{obj{"size": "large"}}), bearer(tok)), 201)
 			},
 		},
 		suite.Test{
@@ -453,7 +453,7 @@ func init() {
 				staff := credentials(t)["staff"]
 				tok, _ := logIn(t, staff)
 				start := time.Now().UTC().Add(-2 * time.Second).Format(time.RFC3339)
-				r := t.DoWith("POST", "/rooms", obj{"name": uniq("Room"), "cages": []any{obj{"size": "large"}}}, bearer(tok))
+				r := t.DoWith("POST", "/rooms", roomBody(t, []any{obj{"size": "large"}}), bearer(tok))
 				t.Status(r, 201)
 				room := r.Obj(t)
 				es, last := listAll(t, "/audit", url.Values{"actor": {staff.Username}, "since": {start}, "entity": {"room"}})

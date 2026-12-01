@@ -237,7 +237,15 @@ func (w *world) seed(ctx context.Context, progress func(Progress)) error {
 				}
 				cages = append(cages, c)
 			}
-			body, err := call(op{method: "POST", path: "/rooms", body: map[string]any{"name": fmt.Sprintf("bench-%d-%d", time.Now().UnixNano()%1e6, i), "cages": cages}, ok: []int{201}})
+			room := map[string]any{"name": fmt.Sprintf("bench-%d-%d", time.Now().UnixNano()%1e6, i), "cages": cages}
+			if w.v.AtLeast("3.2.0") {
+				loc, err := w.mainLocation(ctx)
+				if err != nil {
+					return err
+				}
+				room["location_id"] = loc
+			}
+			body, err := call(op{method: "POST", path: "/rooms", body: room, ok: []int{201}})
 			if err != nil {
 				return err
 			}
@@ -389,4 +397,19 @@ func contains(xs []int, x int) bool {
 		}
 	}
 	return false
+}
+
+// mainLocation is the id of location MAIN, where seeded rooms go (3.2.0 on).
+func (w *world) mainLocation(ctx context.Context) (string, error) {
+	status, body, err := w.do(ctx, op{method: "GET", path: "/locations?code=MAIN"})
+	if err != nil {
+		return "", err
+	}
+	var list []struct {
+		ID string `json:"id"`
+	}
+	if status != 200 || json.Unmarshal(body, &list) != nil || len(list) != 1 {
+		return "", fmt.Errorf("GET /locations?code=MAIN: status %d: %.200s", status, body)
+	}
+	return list[0].ID, nil
 }

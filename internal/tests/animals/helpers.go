@@ -117,9 +117,27 @@ func createRoom(t *suite.T, cages ...string) obj {
 		}
 		list = append(list, m)
 	}
-	r := t.Do("POST", "/rooms", obj{"name": uniq("Room"), "cages": list})
+	r := t.Do("POST", "/rooms", roomBody(t, list))
 	t.Status(r, 201)
 	return r.Obj(t)
+}
+
+// roomBody is a room with these cages; from 3.2.0 at location MAIN.
+func roomBody(t *suite.T, cages []any) obj {
+	b := obj{"name": uniq("Room"), "cages": cages}
+	if t.Version().AtLeast("3.2.0") {
+		b["location_id"] = mainLocation(t)
+	}
+	return b
+}
+
+// mainLocation is the id of location MAIN (3.2.0 on).
+func mainLocation(t *suite.T) any {
+	r := t.Do("GET", "/locations?code=MAIN", nil)
+	t.Status(r, 200)
+	list := r.Arr(t)
+	t.Require(r, "there is a location with code MAIN", len(list) == 1, "1 location", show(len(list)))
+	return field(list[0], "id")
 }
 
 func roomPath(id any) string { return "/rooms/" + url.PathEscape(fmt.Sprint(id)) }
