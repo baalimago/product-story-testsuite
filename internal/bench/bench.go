@@ -32,11 +32,15 @@ type Config struct {
 	Duration time.Duration // measured load, per scenario
 	Animals  int           // animals seeded before the scenarios
 	Timeout  time.Duration // per request; a timeout counts as an error
+	// MaxTimeoutPct is the gate: a scenario in which more than this share
+	// of requests time out (or can't even be sent because too many are
+	// still waiting) makes the service too slow, and the version fails.
+	MaxTimeoutPct float64
 }
 
 // Default is the load psts grade uses unless told otherwise.
 func Default() Config {
-	return Config{Rate: 200, Warmup: 10 * time.Second, Duration: 30 * time.Second, Animals: 2000, Timeout: 2 * time.Second}
+	return Config{Rate: 200, Warmup: 10 * time.Second, Duration: 30 * time.Second, Animals: 2000, Timeout: 2 * time.Second, MaxTimeoutPct: 1}
 }
 
 // Usage reads the service's CPU time and memory in use, for the CPU each
@@ -90,6 +94,38 @@ func Run(ctx context.Context, baseURL string, v suite.Version, cfg Config, usage
 		out = append(out, drive(ctx, w, sc, cfg, rng, usage, progress))
 	}
 	return out, nil
+}
+
+// Timeouts is how many measured requests got no answer in time (or no
+// answer at all) plus how many were dropped because too many were waiting.
+func Timeouts(b results.Bench) int64 { return b.Statuses["error"] + b.Dropped }
+
+// Slow lists why a benchmark makes the service too slow: seeding that
+// failed, or a scenario with more timeouts than the gate allows. Empty
+// means fast enough. Wrong statuses are not counted here; the tests
+// judge correctness.
+func Slow(rows []results.Bench, err error, cfg Config) []string {
+	var out []string
+	if err != nil {
+		out = append(out, err.Error())
+	}
+	for _, b := range rows {
+		sent := b.Requests + b.Dropped
+		if t := Timeouts(b); sent == 0 || 100*float64(t) > cfg.MaxTimeoutPct*float64(sent) {
+			out = append(out, fmt.Sprintf("%s: %d of %d requests timed out", b.Scenario, t, sent))
+		}
+	}
+	return out
+}
+
+// Describe says what a scenario does, for the agent's report.
+func Describe(name string) string {
+	for _, sc := range scenarios {
+		if sc.name == name {
+			return sc.what
+		}
+	}
+	return ""
 }
 
 // ---- driving load -----------------------------------------------------------

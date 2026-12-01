@@ -16,16 +16,21 @@ import (
 type scenario struct {
 	name  string
 	since string
+	what  string // for the agent's report when the service is too slow
 	next  func(w *world, rng *rand.Rand) op
 }
 
 // The checkpoints of docs/ROADMAP.md. Each runs at its version and every
 // version after.
 var scenarios = []scenario{
-	{name: "lookup", since: "1.1.0", next: lookup},
-	{name: "rooms", since: "1.2.0", next: roomsOp},
-	{name: "placement", since: "2.2.0", next: placement},
-	{name: "reservations", since: "3.0.0", next: reservations},
+	{name: "lookup", since: "1.1.0", next: lookup,
+		what: "filtered, paginated listings (vaccinated=true, limit=20, following next cursors), reads by id, and animals checked in and out (booked and cancelled from 3.0.0)"},
+	{name: "rooms", since: "1.2.0", next: roomsOp,
+		what: "room listings, single rooms and animal locations (for a date from 3.0.0) while animals move in and out"},
+	{name: "placement", since: "2.2.0", next: placement,
+		what: "placing animals into named rooms under the species, heat and friendliness rules, plus friendliness-filtered listings and room reads"},
+	{name: "reservations", since: "3.0.0", next: reservations,
+		what: "new reservations over date ranges against thousands of existing ones, reservation listings by date and room, and room reads for a date"},
 }
 
 var (

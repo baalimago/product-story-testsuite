@@ -25,10 +25,12 @@ type gradeResult struct {
 	Summary suite.Summary
 	Report  string // Markdown, for REPORT.md
 	Setup   string // failed setup step, or ""
+	Slow    string // why the benchmark gate failed after the tests passed, or ""
 	Usage   sandbox.Usage
 }
 
-func (g gradeResult) passed() bool { return g.Setup == "" && g.Summary.Failed == 0 }
+func (g gradeResult) testsPassed() bool { return g.Setup == "" && g.Summary.Failed == 0 }
+func (g gradeResult) passed() bool      { return g.testsPassed() && g.Slow == "" }
 
 // grade copies the workspace, builds it, starts it and runs the hidden tests
 // for v, recording a step for each phase. Only harness faults are returned
@@ -183,28 +185,63 @@ func (r *runner) grade(ctx context.Context, it *status.Item, v suite.Version, ro
 	phase.Done(res.passed(), detail)
 	r.board.Feed("psts  tests: " + detail)
 
-	// The last round of a version is benchmarked, passing or not: the
-	// numbers sit next to the test results, which say how far to trust them.
-	if r.benchAt(v) && (res.passed() || round == r.cfg.Rounds) && svc.Running() {
+	// Benchmarks gate speed: once the tests pass, a service that times out
+	// under load fails the version and gets a fix round. The last round is
+	// benchmarked even when tests fail, for the numbers.
+	if r.benchAt(v) && (res.testsPassed() || round == r.cfg.Rounds) && svc.Running() {
 		atTestEnd = svc.Sampler.Usage()
 		benched = r.newStep(v, round, results.PhaseBench, time.Now())
 		var err error
-		benched.Bench, err = r.bench(ctx, it, v, svc)
+		var phase *status.Phase
+		benched.Bench, phase, err = r.bench(ctx, it, v, svc)
 		benched.Seconds = time.Since(benched.Started).Seconds()
-		benched.OK = err == nil
-		if err != nil {
-			if ctx.Err() != nil {
-				return res, ctx.Err()
-			}
-			benched.Detail = firstLine(err.Error())
+		if err != nil && ctx.Err() != nil {
+			return res, ctx.Err()
 		}
+		slow := bench.Slow(benched.Bench, err, r.cfg.Bench)
 		if exit, down := svc.Exited(); down {
-			benched.OK = false
-			benched.Detail = r.crashed(&benched, svc, exit, "", fmt.Sprintf("%s-r%d-bench", v, round))
+			crash := r.crashed(&benched, svc, exit, "", fmt.Sprintf("%s-r%d-bench", v, round))
+			r.board.Feed("psts  " + crash)
+			slow = append(slow, crash)
+		}
+		benched.OK = len(slow) == 0
+		phase.Done(benched.OK, benchLine(benched.Bench, slow))
+		if !benched.OK {
+			benched.Detail = "too slow: " + strings.Join(slow, "; ")
 			r.board.Feed("psts  " + benched.Detail)
+			if res.testsPassed() {
+				res.Slow = strings.Join(slow, "; ")
+				res.Report = strings.Replace(res.Report, " Nothing to fix.", " The service is too slow under load, though.", 1)
+				res.Report += r.slowReport(v, benched.Bench, slow, svc)
+			}
 		}
 	}
 	return res, nil
+}
+
+// slowReport is the REPORT.md section for a service that failed the
+// benchmark gate.
+func (r *runner) slowReport(v suite.Version, rows []results.Bench, slow []string, svc *sandbox.Container) string {
+	c := r.cfg.Bench
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n## The service is too slow under load\n\n")
+	fmt.Fprintf(&b, "Every test passed, then the service was load tested and failed. %d animals were registered through the API first, then each scenario below ran at %d requests per second for %s after a %s warm-up. The service had %s CPUs and %s of memory. A request without a response within %s counts as timed out, and at most %g%% of requests in a scenario may time out.\n\n",
+		c.Animals, c.Rate, c.Duration, c.Warmup, r.cfg.Service.CPUs, r.cfg.Service.Memory, c.Timeout, c.MaxTimeoutPct)
+	for _, s := range slow {
+		fmt.Fprintf(&b, "- %s\n", s)
+	}
+	if len(rows) > 0 {
+		b.WriteString("\n| Scenario | What it does | Requests | Timed out | p50 | p99 |\n|---|---|---|---|---|---|\n")
+		for _, row := range rows {
+			fmt.Fprintf(&b, "| %s | %s | %d | %d | %s | %s |\n", row.Scenario, bench.Describe(row.Scenario),
+				row.Requests+row.Dropped, bench.Timeouts(row), msF(row.P50Ms), msF(row.P99Ms))
+		}
+	}
+	b.WriteString("\nMake the slow paths fast enough for this load: look at how data is stored, indexed and locked, not only at single requests.\n")
+	if logs := svc.Logs(30); strings.TrimSpace(logs) != "" {
+		fmt.Fprintf(&b, "\nThe service's last log lines:\n\n```\n%s\n```\n", logs)
+	}
+	return b.String()
 }
 
 // crashed records that the service died during a phase, keeps its last log
@@ -244,8 +281,9 @@ func (r *runner) benchAt(v suite.Version) bool {
 	return r.cfg.Bench.Rate > 0 && len(bench.Applies(v)) > 0
 }
 
-// bench runs the benchmarks against the started service.
-func (r *runner) bench(ctx context.Context, it *status.Item, v suite.Version, svc *sandbox.Container) ([]results.Bench, error) {
+// bench runs the benchmarks against the started service. The caller ends
+// the returned phase, once it knows whether the service was fast enough.
+func (r *runner) bench(ctx context.Context, it *status.Item, v suite.Version, svc *sandbox.Container) ([]results.Bench, *status.Phase, error) {
 	var mu sync.Mutex
 	var last bench.Progress
 	phase := it.Begin(results.PhaseBench, func() string {
@@ -273,22 +311,33 @@ func (r *runner) bench(ctx context.Context, it *status.Item, v suite.Version, sv
 		mu.Unlock()
 	})
 	if err != nil {
-		phase.Done(false, firstLine(err.Error()))
 		r.board.Feed("psts  benchmark failed: " + firstLine(err.Error()))
-		return rows, err
+		return rows, phase, err
 	}
+	for _, b := range rows {
+		r.board.Feed(fmt.Sprintf("psts  %s: p50 %s · p99 %s · %.0f ok/s · %d timed out · %d errors · service CPU %.1fs",
+			b.Scenario, msF(b.P50Ms), msF(b.P99Ms), b.RPS, bench.Timeouts(b), b.Errors, b.CPUSeconds))
+	}
+	return rows, phase, nil
+}
+
+// benchLine is the bench phase's line on the board.
+func benchLine(rows []results.Bench, slow []string) string {
 	var parts []string
 	for _, b := range rows {
 		line := fmt.Sprintf("%s p99 %s", b.Scenario, msF(b.P99Ms))
-		if b.Errors > 0 {
-			line += fmt.Sprintf(" (%d errors)", b.Errors)
+		if t := bench.Timeouts(b); t > 0 {
+			line += fmt.Sprintf(" (%d timed out)", t)
 		}
 		parts = append(parts, line)
-		r.board.Feed(fmt.Sprintf("psts  %s: p50 %s · p99 %s · %.0f ok/s · %d errors · service CPU %.1fs",
-			b.Scenario, msF(b.P50Ms), msF(b.P99Ms), b.RPS, b.Errors, b.CPUSeconds))
 	}
-	phase.Done(true, strings.Join(parts, " · "))
-	return rows, nil
+	if len(slow) > 0 {
+		parts = append([]string{"too slow"}, parts...)
+		if len(rows) == 0 {
+			parts = append(parts, firstLine(slow[0]))
+		}
+	}
+	return strings.Join(parts, " · ")
 }
 
 func msF(v float64) string {

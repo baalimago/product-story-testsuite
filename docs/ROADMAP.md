@@ -30,8 +30,9 @@ real changelog would be, which is the only "migration guide" the agent gets.
 
 Correctness tests run at every step. On top of that, from the checkpoints
 below, the service is load benchmarked after each version's last round. The
-benchmarks are data for comparing solutions (which one is fastest, and at
-what CPU cost), not a gate: they never fail a version. How they run and
+benchmarks are a speed gate (a service whose requests time out under the
+load fails the version and gets a fix round) and, beyond that, data for
+comparing solutions (which one is fastest, and at what CPU cost). How they run and
 what is recorded: [HARNESS.md](HARNESS.md#benchmarks).
 
 **Tooling.** A load generator built into psts, driving the service over

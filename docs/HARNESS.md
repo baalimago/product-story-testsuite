@@ -21,11 +21,14 @@ for version in -from .. -to:
     build    ./build.sh in a fresh language container
     start    ./start.sh with fixed limits, wait for GET /health
     test     hidden tests over HTTP; report to reports/<v>-r<round>.md
-    while tests fail and rounds are left:
-        REPORT.md + the fix prompt -> agent -> build -> start -> test
-    bench    after the last round: seed through the API, then load at a
-             fixed rate, one scenario at a time (from 1.1.0)
+    bench    once the tests pass (from 1.1.0): seed through the API, then
+             load at a fixed rate, one scenario at a time; too many
+             timeouts fail the version (the speed gate)
+    while tests fail or the service is too slow, and rounds are left:
+        REPORT.md + the fix prompt -> agent -> build -> start -> test -> bench
 write run.json and the summary
+
+psts grade -runs N does all of this N times, from scratch each time.
 ```
 
 The run is meant to look like real development on one codebase. Every
@@ -54,11 +57,21 @@ The default range is the first spec up to the newest version that has tests
 
 ## Benchmarks
 
-After a version's last round, passing or not, the same running service is
-benchmarked, so solutions can be compared on speed and not only on
-correctness. The numbers are data, not a gate: a slow service does not fail
-a version. They sit next to the test results, which say how far to trust
-them (a service that skips half the rules can be fast).
+Once a version's tests pass, the same running service is load tested. The
+benchmark is a **speed gate**: a service that can't keep up is too sluggish
+to ship, so if more than `-bench-max-timeouts` percent (default 1) of a
+scenario's requests get no response within `-bench-timeout` (default 2s),
+or seeding the data does, the version fails and the agent gets a fix round.
+Its `REPORT.md` then says which scenario timed out, how many requests, the
+latencies, what the scenario does, and the load and limits. The task prompt
+(from prompt `v2`) tells the agent up front that the service is load tested.
+Wrong statuses under load don't trip the gate; the tests judge correctness.
+
+Beyond the gate, the numbers are data for comparing solutions on speed and
+not only on correctness. The last round is benchmarked even when its tests
+fail, so every version has numbers; they sit next to the test results,
+which say how far to trust them (a service that skips half the rules can be
+fast).
 
 The load generator is part of psts (Go, no extra tool). It seeds the
 service through its public API (`-bench-animals`, default 2000, a fixed

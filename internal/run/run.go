@@ -63,6 +63,11 @@ type Config struct {
 	BuildTimeout time.Duration
 	Wait         time.Duration
 	MaxProblems  int
+	// Series names a set of repeated runs (psts grade -runs N) and Repeat
+	// is this run's place in it, from 1; both empty for a single run.
+	Series string
+	Repeat int
+	Of     int
 }
 
 // Stop reasons.
@@ -182,6 +187,8 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 		ServiceCPUs: r.cfg.Service.CPUs, ServiceMemory: r.cfg.Service.Memory,
 		BenchRate: r.cfg.Bench.Rate, BenchWarmupSeconds: r.cfg.Bench.Warmup.Seconds(),
 		BenchSeconds: r.cfg.Bench.Duration.Seconds(), BenchAnimals: r.cfg.Bench.Animals,
+		BenchTimeoutSeconds: r.cfg.Bench.Timeout.Seconds(), BenchMaxTimeoutPct: r.cfg.Bench.MaxTimeoutPct,
+		Series: r.cfg.Series, Repeat: r.cfg.Repeat,
 		Started: time.Now().UTC(),
 		Images: map[string]string{
 			r.langImage:  sandbox.ImageID(ctx, r.langImage),
@@ -267,7 +274,11 @@ func (r *runner) plan() ([]suite.Version, error) {
 	if model == "" {
 		model = "default model"
 	}
-	r.board.Title(fmt.Sprintf("psts · %s × %s · %s", r.lang.Name, r.harness.Name, model))
+	title := fmt.Sprintf("psts · %s × %s · %s", r.lang.Name, r.harness.Name, model)
+	if r.cfg.Of > 1 {
+		title += fmt.Sprintf(" · run %d of %d", r.cfg.Repeat, r.cfg.Of)
+	}
+	r.board.Title(title)
 	r.board.Meters(r.meters)
 	r.setupItem = r.board.Add("setup", "docker images, meter")
 	r.setupItem.Plan("", "docker images", "meter")
@@ -357,8 +368,12 @@ func (r *runner) version(ctx context.Context, it *status.Item, v suite.Version, 
 		if g.passed() || round == r.cfg.Rounds {
 			return summary(), nil
 		}
-		it.Note(fmt.Sprintf("%d/%d · fix %d of %d", g.Summary.Passed, g.Summary.Total, round+1, r.cfg.Rounds))
-		r.board.Feed(fmt.Sprintf("psts  %d/%d passed → REPORT.md, fix round %d of %d", g.Summary.Passed, g.Summary.Total, round+1, r.cfg.Rounds))
+		why := fmt.Sprintf("%d/%d", g.Summary.Passed, g.Summary.Total)
+		if g.testsPassed() {
+			why = "too slow"
+		}
+		it.Note(fmt.Sprintf("%s · fix %d of %d", why, round+1, r.cfg.Rounds))
+		r.board.Feed(fmt.Sprintf("psts  %s → REPORT.md, fix round %d of %d", why, round+1, r.cfg.Rounds))
 
 		data.Round = round + 1
 		if prompt, err = r.prompts.Fix(data); err != nil {
@@ -547,11 +562,18 @@ func summarise(version string, steps []results.Step) results.Version {
 			vr.BuildSeconds += s.Seconds
 		case results.PhaseBench:
 			vr.Bench = s.Bench
+			if !s.OK {
+				vr.SlowRounds++
+				if s.Round == vr.FixRounds && vr.Passed {
+					vr.Passed, vr.TooSlow = false, true // tests passed, the speed gate didn't
+				}
+			}
 		case results.PhaseTest:
 			if s.Round == 0 {
 				vr.FirstTryPassed = s.TestsPassed
 			}
 			vr.FinalPassed, vr.TestsTotal, vr.FixRounds, vr.Passed = s.TestsPassed, s.TestsTotal, s.Round, s.OK
+			vr.TooSlow = false // judged again by this round's benchmark
 			if s.PeakMemBytes > vr.ServicePeakMem {
 				vr.ServicePeakMem = s.PeakMemBytes
 			}
@@ -637,6 +659,9 @@ func versionLine(v results.Version, err error) string {
 	default:
 		s = fmt.Sprintf("%d/%d after %d fix%s", v.FinalPassed, v.TestsTotal, v.FixRounds, plurales(v.FixRounds))
 	}
+	if v.TooSlow {
+		s += " · too slow under load"
+	}
 	s += " · " + status.Count(v.TokensTotal) + " tok"
 	if err != nil {
 		s = "stopped: " + firstLine(err.Error()) + " · " + s
@@ -700,6 +725,8 @@ func writeSummary(p *status.Board, rec results.Run, out string) {
 	for _, v := range rec.Versions {
 		how := "fails"
 		switch {
+		case v.TooSlow:
+			how = "too slow under load"
 		case v.Passed && v.FixRounds == 0:
 			how = "passes first try"
 		case v.Passed:

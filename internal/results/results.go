@@ -108,14 +108,22 @@ type Run struct {
 	ServiceCPUs    string            `json:"service_cpus"`
 	ServiceMemory  string            `json:"service_memory"`
 	// The benchmark load; BenchRate 0 means benchmarks were off.
-	BenchRate          int       `json:"bench_rate"`
-	BenchWarmupSeconds float64   `json:"bench_warmup_seconds"`
-	BenchSeconds       float64   `json:"bench_seconds"`
-	BenchAnimals       int       `json:"bench_animals"`
-	Started            time.Time `json:"started"`
-	Ended              time.Time `json:"ended"`
-	Seconds            float64   `json:"seconds"`
-	Stopped            string    `json:"stopped,omitempty"`
+	BenchRate          int     `json:"bench_rate"`
+	BenchWarmupSeconds float64 `json:"bench_warmup_seconds"`
+	BenchSeconds       float64 `json:"bench_seconds"`
+	BenchAnimals       int     `json:"bench_animals"`
+	// The speed gate: a request slower than BenchTimeoutSeconds has timed
+	// out, and a scenario may have at most BenchMaxTimeoutPct of them.
+	BenchTimeoutSeconds float64 `json:"bench_timeout_seconds,omitempty"`
+	BenchMaxTimeoutPct  float64 `json:"bench_max_timeout_pct,omitempty"`
+	// Series is shared by runs started together with psts grade -runs N;
+	// Repeat is the run's place in it, from 1.
+	Series  string    `json:"series,omitempty"`
+	Repeat  int       `json:"repeat,omitempty"`
+	Started time.Time `json:"started"`
+	Ended   time.Time `json:"ended"`
+	Seconds float64   `json:"seconds"`
+	Stopped string    `json:"stopped,omitempty"`
 
 	TokensInput      int64   `json:"tokens_input"`
 	TokensOutput     int64   `json:"tokens_output"`
@@ -151,7 +159,12 @@ type Version struct {
 	// ServiceCrashes counts the test and bench phases in which the service
 	// died, over all rounds.
 	ServiceCrashes int `json:"service_crashes"`
-	// Bench is the load benchmark after the version's last round.
+	// SlowRounds counts the rounds whose benchmark failed the speed gate;
+	// TooSlow is set when the last one did, which fails the version even
+	// though its tests passed.
+	SlowRounds int  `json:"slow_rounds,omitempty"`
+	TooSlow    bool `json:"too_slow,omitempty"`
+	// Bench is the load benchmark of the version's last benchmarked round.
 	Bench []Bench `json:"bench,omitempty"`
 }
 

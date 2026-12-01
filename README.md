@@ -7,8 +7,10 @@ An agent receives spec `1.0.0` and builds an implementation in a given
 language. It then receives each later spec in turn and adapts its
 implementation until the hidden test suite passes again. For every step we
 record tokens used, wall time and resources (CPU time, memory-time, disk),
-and from 1.1.0 a load benchmark of the finished service (latency and CPU per
-request), so solutions can be compared on speed as well as cost.
+and from 1.1.0 a load benchmark of the service that also gates speed (a
+service that times out under load fails the version). Runs repeat
+(`psts grade -runs N`), and `psts report` compares languages by their mean
+and spread, down to the code each run wrote and how the agent worked.
 
 - [`docs/ROADMAP.md`](docs/ROADMAP.md): the 10 versions and the benchmark checkpoints
 - [`docs/HARNESS.md`](docs/HARNESS.md): `psts grade <language> <harness>`, the run that takes an agent through the story

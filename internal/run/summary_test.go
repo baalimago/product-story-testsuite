@@ -37,3 +37,20 @@ func TestHarnessResult(t *testing.T) {
 		t.Fatal("parsed something from plain text")
 	}
 }
+
+func TestSlowServiceFailsVersion(t *testing.T) {
+	slow := []results.Step{
+		{Phase: results.PhaseTest, Round: 0, OK: true, TestsPassed: 10, TestsTotal: 10},
+		{Phase: results.PhaseBench, Round: 0, OK: false},
+	}
+	if v := summarise("1.1.0", slow); v.Passed || !v.TooSlow || v.SlowRounds != 1 {
+		t.Fatalf("a failed speed gate should fail the version: %+v", v)
+	}
+	fixed := append(slow,
+		results.Step{Phase: results.PhaseTest, Round: 1, OK: true, TestsPassed: 10, TestsTotal: 10},
+		results.Step{Phase: results.PhaseBench, Round: 1, OK: true},
+	)
+	if v := summarise("1.1.0", fixed); !v.Passed || v.TooSlow || v.SlowRounds != 1 || v.FixRounds != 1 {
+		t.Fatalf("a fix round that is fast enough should pass: %+v", v)
+	}
+}

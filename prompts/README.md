@@ -10,7 +10,7 @@ Each version holds:
 | File | Sent when | Becomes |
 |------|-----------|---------|
 | `task.md` | at the start of every spec version | `TASK.md` in the workspace, and the prompt |
-| `fix.md` | for each feedback round after failed tests | the prompt; the test report is `REPORT.md` |
+| `fix.md` | for each feedback round after failed tests (or, from `v2`, a failed speed gate) | the prompt; the report is `REPORT.md` |
 
 They are Go `text/template`s. Available fields:
 
@@ -21,3 +21,9 @@ They are Go `text/template`s. Available fields:
 | `{{.First}}` | true for the first version |
 | `{{.Language}}` | `Go 1.27`: the `psts.language` label of the language image, else the folder name |
 | `{{.Round}}`, `{{.Rounds}}` | feedback round, and how many are allowed |
+
+## Versions
+
+- `v1`: the task and fix prompts of the first runs.
+- `v2`: the task says the service is load tested once the tests pass, and
+  the fix prompt covers a failed speed gate as well as failed tests.

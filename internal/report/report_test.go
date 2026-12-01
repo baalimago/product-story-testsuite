@@ -3,6 +3,7 @@ package report
 import (
 	"bytes"
 	"encoding/csv"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -68,4 +69,39 @@ func TestNiceMax(t *testing.T) {
 			t.Errorf("niceMax(%v) = %v, want %v", in, got, want)
 		}
 	}
+}
+
+func TestStat(t *testing.T) {
+	s := stat([]float64{3, 1, math.NaN(), 2, 10})
+	if s.N != 4 || s.Mean != 4 || s.Median != 2.5 || s.Min != 1 || s.Max != 10 || math.Abs(s.SD-4.0825) > 0.001 {
+		t.Fatalf("%+v", s)
+	}
+	if one := stat([]float64{5}); one.N != 1 || one.Mean != 5 || !math.IsNaN(one.SD) {
+		t.Fatalf("one value: %+v", one)
+	}
+	if none := stat([]float64{math.NaN()}); none.N != 0 || !math.IsNaN(none.Mean) {
+		t.Fatalf("no values: %+v", none)
+	}
+}
+
+func TestGroupsByLanguageHarnessModel(t *testing.T) {
+	d := sample()
+	extra := d.Runs[0]
+	extra.Run, extra.HarnessCostUSD = "c", 3
+	d.Runs[0].HarnessCostUSD = 1
+	d.Runs = append(d.Runs, extra)
+	gs := Groups(d)
+	if len(gs) != 2 || gs[0].Name != "go · claude-code" || len(gs[0].Runs) != 2 || len(gs[1].Runs) != 1 {
+		t.Fatalf("groups %+v", gs)
+	}
+	rows, _ := groupTables(d)
+	for _, r := range rows {
+		if r.Group == "go · claude-code" && r.Metric == "Cost reported by the harness" {
+			if r.Runs != 2 || r.Mean != 2 || r.Min != 1 || r.Max != 3 {
+				t.Fatalf("cost over the go runs: %+v", r)
+			}
+			return
+		}
+	}
+	t.Fatal("no cost row for go")
 }

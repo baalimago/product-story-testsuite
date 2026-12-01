@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/baalimago/product-story-testsuite/internal/results"
 	"github.com/baalimago/product-story-testsuite/internal/suite"
 )
 
@@ -80,5 +81,20 @@ func TestNothingBefore110(t *testing.T) {
 	rows, err := Run(context.Background(), srv.URL, suite.MustVersion("1.0.0"), quick(), nil, nil)
 	if err != nil || rows != nil || n.Load() != 0 {
 		t.Fatalf("1.0.0 has no benchmark, but got %v %v after %d requests", rows, err, n.Load())
+	}
+}
+
+func TestSlowGate(t *testing.T) {
+	cfg := Default()
+	fast := results.Bench{Scenario: "lookup", Requests: 1000, Statuses: map[string]int64{"200": 995, "error": 5}}
+	if s := Slow([]results.Bench{fast}, nil, cfg); len(s) != 0 {
+		t.Fatalf("0.5%% timeouts is under the 1%% gate: %v", s)
+	}
+	slow := results.Bench{Scenario: "lookup", Requests: 900, Dropped: 100, Statuses: map[string]int64{"200": 880, "error": 20}}
+	if s := Slow([]results.Bench{slow}, nil, cfg); len(s) != 1 || !strings.Contains(s[0], "120 of 1000") {
+		t.Fatalf("12%% timeouts should fail: %v", s)
+	}
+	if s := Slow(nil, fmt.Errorf("seeding: POST /reservations: timeout"), cfg); len(s) != 1 {
+		t.Fatalf("failed seeding should fail: %v", s)
 	}
 }
