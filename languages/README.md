@@ -18,6 +18,14 @@ directory is `/workspace`. Each comes with the language's usual build tool
 (go, npm, cargo, Maven) and nothing else, so no language starts with
 libraries the others lack.
 
+`LABEL psts.cache` lists the container paths of the language's dependency
+and compile caches (Go's module and build caches, Cargo's registry, Maven's
+`~/.m2`, npm's cache). psts mounts a host folder at each one in the agent's
+container and in every build, for the whole run, as a developer's machine
+keeps them between releases; each run starts with them empty, so runs stay
+comparable, and they are deleted at the end. Build output inside the
+workspace (`target/`, `node_modules/`) is part of the workspace already.
+
 To add one: a folder with a `Dockerfile` that sets `LABEL psts.language`,
 then `psts grade <folder> <harness>`. The image digest is recorded in
 `run.json`, so floating tags such as `rust:1` stay traceable.

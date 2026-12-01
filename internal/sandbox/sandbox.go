@@ -284,6 +284,10 @@ func (c *Container) Remove() Usage {
 // install whatever it needs; Chown hands files back to the host user.
 type Host struct {
 	Env map[string]string // added to every container
+	// Caches are host dirs mounted into every build (host dir -> container
+	// path): the language's dependency and compile caches, kept for the
+	// whole run so a build doesn't start from nothing at every version.
+	Caches map[string]string
 	// Watch, when set, is told about each container as it starts, for live
 	// usage readings.
 	Watch func(*Container)
@@ -313,7 +317,7 @@ func (h Host) watch(c *Container) {
 // a *StepError carrying the log.
 func (h Host) Build(ctx context.Context, img, dir string, limits Limits, timeout time.Duration) (Usage, error) {
 	c, err := Run(ctx, RunOpts{
-		Image: img, Workspace: dir, Cmd: []string{"./build.sh"}, Env: h.env(nil),
+		Image: img, Workspace: dir, Mounts: h.Caches, Cmd: []string{"./build.sh"}, Env: h.env(nil),
 		CPUs: limits.CPUs, Memory: limits.Memory,
 	})
 	if err != nil {
@@ -408,6 +412,23 @@ func Chown(ctx context.Context, img, dir string) error {
 		return fmt.Errorf("chown %s: %w\n%s", dir, err, tail(out, 10))
 	}
 	return nil
+}
+
+// CacheDirs maps the container paths an image names in its psts.cache
+// label (space separated) to host dirs under root, creating them.
+func CacheDirs(ctx context.Context, img, root string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, path := range strings.Fields(Label(ctx, img, "psts.cache")) {
+		if !strings.HasPrefix(path, "/") {
+			return nil, fmt.Errorf("psts.cache of %s: %q is not an absolute path", img, path)
+		}
+		host := filepath.Join(root, strings.ReplaceAll(strings.Trim(path, "/"), "/", "_"))
+		if err := os.MkdirAll(host, 0o755); err != nil {
+			return nil, err
+		}
+		out[host] = path
+	}
+	return out, nil
 }
 
 // Label reads one label of an image, or "".

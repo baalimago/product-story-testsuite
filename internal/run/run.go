@@ -142,6 +142,7 @@ func Run(ctx context.Context, cfg Config, board *status.Board) error {
 	}
 	defer r.meter.Close()
 	defer r.stepsFile.Close()
+	defer r.dropCaches()
 
 	err = r.versions(ctx, vs)
 	if cause := context.Cause(ctx); errors.Is(cause, ErrBudget) {
@@ -247,8 +248,27 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 		r.current = c
 		r.mu.Unlock()
 	}}
+	// The language's dependency and compile caches (its psts.cache label)
+	// last the whole run and are shared by the agent and the builds, as on
+	// a developer's machine. Each run starts cold, so runs stay comparable.
+	if r.host.Caches, err = sandbox.CacheDirs(ctx, r.langImage, r.cacheDir()); err != nil {
+		return err
+	}
 	r.ws, err = newWorkspace(ctx, filepath.Join(r.cfg.Out, "workspace"))
 	return err
+}
+
+func (r *runner) cacheDir() string { return filepath.Join(r.cfg.Out, ".cache") }
+
+// dropCaches removes the build caches: they can be large, and nothing reads
+// them after the run.
+func (r *runner) dropCaches() {
+	dir := r.cacheDir()
+	if _, err := os.Stat(dir); err != nil {
+		return
+	}
+	_ = sandbox.Chown(context.Background(), r.langImage, dir)
+	_ = os.RemoveAll(dir)
 }
 
 func (r *runner) harnessVersion(ctx context.Context) string {
@@ -423,9 +443,12 @@ func (r *runner) agent(ctx context.Context, it *status.Item, v suite.Version, ro
 	}
 	// The harness's state lives in one folder for the whole run, so every
 	// turn after the first continues the same session.
-	var mounts map[string]string
+	mounts := map[string]string{}
+	for host, path := range r.host.Caches {
+		mounts[host] = path
+	}
 	if r.harness.StateDir != "" {
-		mounts = map[string]string{r.stateDir(): r.harness.StateDir}
+		mounts[r.stateDir()] = r.harness.StateDir
 	}
 	c, err := sandbox.Run(ctx, sandbox.RunOpts{
 		Image: r.agentImage, Workspace: r.ws.dir, Mounts: mounts,

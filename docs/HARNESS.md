@@ -18,7 +18,8 @@ start the meter   model proxy on the Docker bridge, holding the real key
 for version in -from .. -to:
     inject   SPEC/openapi.yaml, SPEC/CHANGES.md, TASK.md      -> commit
     agent    harness runs TASK.md as its prompt, in its own container -> commit
-    build    ./build.sh in a fresh language container
+    build    ./build.sh in a fresh language container (the language's
+             dependency and compile caches last the whole run)
     start    ./start.sh with fixed limits, wait for GET /health
     test     hidden tests over HTTP; report to reports/<v>-r<round>.md
     bench    once the tests pass (from 1.1.0): seed through the API, then
