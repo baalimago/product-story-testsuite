@@ -222,6 +222,7 @@ func Describe(name string) string {
 type op struct {
 	method, path string
 	body         any
+	raw, ctype   string                        // a body that isn't JSON, e.g. an NDJSON import
 	ok           []int                         // statuses that are not errors
 	after        func(status int, body []byte) // sees the response, e.g. to keep a cursor
 }
@@ -395,6 +396,8 @@ func (w *world) do(ctx context.Context, o op) (int, []byte, error) {
 	var body io.Reader
 	if o.body != nil {
 		body = strings.NewReader(mustJSON(o.body))
+	} else if o.ctype != "" {
+		body = strings.NewReader(o.raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, o.method, w.base+o.path, body)
 	if err != nil {
@@ -402,6 +405,8 @@ func (w *world) do(ctx context.Context, o op) (int, []byte, error) {
 	}
 	if o.body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	} else if o.ctype != "" {
+		req.Header.Set("Content-Type", o.ctype)
 	}
 	for k, v := range w.cfg.Header {
 		req.Header.Set(k, v)

@@ -135,7 +135,9 @@ The load generator is part of psts (Go, no extra tool). It seeds the
 service through its public API (`-bench-animals`, default 2000, a fixed
 random mix of species, sexes, weights, heat and friendliness, 80%
 vaccinated; rooms of 20 mixed cages from 1.2.0; heat periods and 4000
-existing reservations at 3.0.0), then runs the scenarios one at a time: a
+existing reservations at 3.0.0). From 1.5.0 the animals arrive through
+the bulk import (up to 10,000 lines a request) under one owner of the
+run's own, and are listed back through that owner for their ids. Then it runs the scenarios one at a time: a
 warm-up (`-bench-warmup`, 3s), then a constant arrival rate (`-bench-rate`,
 200 req/s) for `-bench-duration` (10s).
 
@@ -160,6 +162,7 @@ the same load. `-bench-rate 0` turns benchmarks off.
 | `rooms` | 1.2.0 | room list and room detail; animal location; churn |
 | `placement` | 2.1.0 | check-ins into a named room (species, heat and friendliness rules, many `409`s); filtered listing; room detail |
 | `reservations` | 3.0.0 | bookings of 1 to 30 nights against a full calendar; reservations by night and room; rooms by night |
+| `reports` | 4.1.0 | occupancy over 30 to 90 nights; revenue by month over 20 years and by day over a month; booking churn |
 
 Scenarios are cumulative: one introduced at a version runs at every later
 version, adapted to its URLs and shapes (from 3.0.0, churn books and

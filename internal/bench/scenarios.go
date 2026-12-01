@@ -31,6 +31,8 @@ var scenarios = []scenario{
 		what: "placing animals into named rooms under the species, heat and friendliness rules, plus friendliness-filtered listings and room reads"},
 	{name: "reservations", since: "3.0.0", next: reservations,
 		what: "new reservations over date ranges against thousands of existing ones, reservation listings by date and room, and room reads for a date"},
+	{name: "reports", since: "4.1.0", next: reports,
+		what: "occupancy reports over one to three months and revenue reports by month over years and by day over a month, while reservations are booked, moved and cancelled"},
 }
 
 var (
@@ -101,6 +103,25 @@ func reservations(w *world, rng *rand.Rand) op {
 		return op{method: "GET", path: "/reservations?" + q.Encode(), ok: ok200}
 	default:
 		return op{method: "GET", path: "/rooms/" + pick(rng, w.rooms) + w.dateQuery(rng), ok: ok200}
+	}
+}
+
+// reports: the 4.1.0 reports over the seeded calendar, during churn.
+func reports(w *world, rng *rand.Rand) op {
+	switch x := rng.IntN(100); {
+	case x < 35:
+		from := w.night(rng)
+		q := url.Values{"from": {date(from)}, "to": {date(from.AddDate(0, 0, 30+rng.IntN(61)))}}
+		return op{method: "GET", path: "/reports/occupancy?" + q.Encode(), ok: ok200}
+	case x < 55:
+		q := url.Values{"from": {"2020-01-01"}, "to": {"2040-01-01"}, "group": {"month"}}
+		return op{method: "GET", path: "/reports/revenue?" + q.Encode(), ok: ok200}
+	case x < 70:
+		from := time.Now().UTC().AddDate(0, 0, -rng.IntN(30))
+		q := url.Values{"from": {date(from)}, "to": {date(from.AddDate(0, 1, 0))}}
+		return op{method: "GET", path: "/reports/revenue?" + q.Encode(), ok: ok200}
+	default:
+		return w.churnOp(rng, "")
 	}
 }
 
@@ -295,14 +316,35 @@ func (w *world) seed(ctx context.Context, progress func(Progress)) error {
 		jobs[i] = j
 	}
 	w.seeded = make([]*animal, len(jobs))
-	err := parallel(ctx, len(jobs), report, func(i int) error {
-		j := jobs[i]
-		body, err := call(op{method: "POST", path: w.animals, body: j.in, ok: []int{201}})
+	if w.v.AtLeast("1.5.0") {
+		// One owner of this run's own holds every seeded animal, so they can
+		// be listed back after an import that doesn't return ids.
+		ph := fmt.Sprintf("+358 41 %07d", time.Now().UnixNano()%10_000_000)
+		lines := make([]string, len(jobs))
+		for i := range jobs {
+			jobs[i].in["owner"] = map[string]any{"name": "Bench Owner", "phone": ph}
+			lines[i] = mustJSON(jobs[i].in)
+		}
+		ids, err := w.importAll(ctx, call, lines, ph)
 		if err != nil {
 			return err
 		}
-		a := &animal{id: idOf(body), species: j.species}
-		w.seeded[i] = a
+		for i, id := range ids {
+			w.seeded[i] = &animal{id: id, species: jobs[i].species}
+		}
+		report()
+	}
+	err := parallel(ctx, len(jobs), report, func(i int) error {
+		j := jobs[i]
+		a := w.seeded[i]
+		if a == nil {
+			body, err := call(op{method: "POST", path: w.animals, body: j.in, ok: []int{201}})
+			if err != nil {
+				return err
+			}
+			a = &animal{id: idOf(body), species: j.species}
+			w.seeded[i] = a
+		}
 		if j.vacc && w.v.AtLeast("1.1.0") {
 			types := []string{"rabies", "dhpp", "bordetella"}
 			if j.species == "cat" {
@@ -359,6 +401,71 @@ func (w *world) seed(ctx context.Context, progress func(Progress)) error {
 	}
 	report()
 	return nil
+}
+
+// importLimit is the most lines one import takes.
+const importLimit = 10_000
+
+// importAll imports the lines in batches and returns the new animals' ids in
+// line order, listed back through the owner with phone ph.
+func (w *world) importAll(ctx context.Context, call func(op) ([]byte, error), lines []string, ph string) ([]string, error) {
+	for i := 0; i < len(lines); i += importLimit {
+		chunk := lines[i:min(i+importLimit, len(lines))]
+		body, err := call(op{method: "POST", path: w.animals + "/import", raw: strings.Join(chunk, "\n") + "\n", ctype: "application/x-ndjson", ok: []int{200}})
+		if err != nil {
+			return nil, err
+		}
+		var res struct {
+			Imported int `json:"imported"`
+		}
+		if json.Unmarshal(body, &res) != nil || res.Imported != len(chunk) {
+			return nil, fmt.Errorf("import: %d of %d lines imported: %.300s", res.Imported, len(chunk), body)
+		}
+	}
+	body, err := call(op{method: "GET", path: "/owners?" + url.Values{"phone": {ph}}.Encode(), ok: []int{200}})
+	if err != nil {
+		return nil, err
+	}
+	var owners struct {
+		Items []struct {
+			ID string `json:"id"`
+		} `json:"items"`
+	}
+	if json.Unmarshal(body, &owners) != nil || len(owners.Items) != 1 {
+		return nil, fmt.Errorf("GET /owners?phone=: want the bench owner: %.200s", body)
+	}
+	var ids []string
+	cursor := ""
+	for {
+		q := url.Values{"limit": {"100"}}
+		if cursor != "" {
+			q.Set("cursor", cursor)
+		}
+		body, err := call(op{method: "GET", path: "/owners/" + owners.Items[0].ID + w.animals + "?" + q.Encode(), ok: []int{200}})
+		if err != nil {
+			return nil, err
+		}
+		var page struct {
+			Items []struct {
+				ID string `json:"id"`
+			} `json:"items"`
+			Next *string `json:"next_cursor"`
+		}
+		if err := json.Unmarshal(body, &page); err != nil {
+			return nil, fmt.Errorf("listing the bench owner's animals: %w", err)
+		}
+		for _, it := range page.Items {
+			ids = append(ids, it.ID)
+		}
+		if page.Next == nil || *page.Next == "" {
+			break
+		}
+		cursor = *page.Next
+	}
+	if len(ids) != len(lines) {
+		return nil, fmt.Errorf("the bench owner has %d animals after importing %d", len(ids), len(lines))
+	}
+	return ids, nil
 }
 
 // parallel runs fn for 0..n-1 on a few workers and stops at the first error.

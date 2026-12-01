@@ -3,9 +3,11 @@ package bench
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,13 +20,35 @@ import (
 // fake answers like a kennel that accepts everything; GET /rooms/... fails
 // with 500 when broken is set.
 func fake(broken bool) (*httptest.Server, *atomic.Int64) {
-	var n atomic.Int64
+	var n, imported atomic.Int64
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := n.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case broken && r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/rooms/"):
 			w.WriteHeader(500)
+		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/import"):
+			b, _ := io.ReadAll(r.Body)
+			lines := int64(strings.Count(strings.TrimSpace(string(b)), "\n") + 1)
+			imported.Add(lines)
+			fmt.Fprintf(w, `{"imported":%d,"rejected":0,"errors":[]}`, lines)
+		case r.URL.Path == "/locations":
+			fmt.Fprint(w, `[{"id":"main"}]`)
+		case r.URL.Path == "/owners":
+			fmt.Fprint(w, `{"items":[{"id":"bench-owner"}],"next_cursor":null}`)
+		case strings.HasPrefix(r.URL.Path, "/owners/bench-owner/"):
+			// The imported animals, 100 a page: ids a0, a1, ...
+			from, _ := strconv.Atoi(r.URL.Query().Get("cursor"))
+			to := min(from+100, int(imported.Load()))
+			var items []string
+			for i := from; i < to; i++ {
+				items = append(items, fmt.Sprintf(`{"id":"a%d"}`, i))
+			}
+			next := "null"
+			if to < int(imported.Load()) {
+				next = fmt.Sprintf(`"%d"`, to)
+			}
+			fmt.Fprintf(w, `{"items":[%s],"next_cursor":%s}`, strings.Join(items, ","), next)
 		case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/check-out"):
 			fmt.Fprintf(w, `{"id":"id-%d"}`, id)
 		case r.Method == "POST":
@@ -131,5 +155,22 @@ func TestSeedOnceMeasureTwice(t *testing.T) {
 	}
 	if n.Load()-seeded < 120 {
 		t.Fatal("measuring doesn't seed again but does send load")
+	}
+}
+
+func TestImportSeedsAndReportsRun(t *testing.T) {
+	srv, _ := fake(false)
+	defer srv.Close()
+	v := suite.MustVersion("4.1.0")
+	rows, err := Run(context.Background(), srv.URL, v, quick(), Plan(v, true), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, r := range rows {
+		names = append(names, r.Scenario)
+	}
+	if !strings.Contains(strings.Join(names, " "), "reports") {
+		t.Errorf("scenarios at 4.1.0 = %v, want reports among them", names)
 	}
 }
