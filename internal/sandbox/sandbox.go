@@ -291,8 +291,11 @@ func (h Host) watch(c *Container) {
 
 // Build runs ./build.sh in a fresh container. A failure the agent caused is
 // a *StepError carrying the log.
-func (h Host) Build(ctx context.Context, img, dir string, timeout time.Duration) (Usage, error) {
-	c, err := Run(ctx, RunOpts{Image: img, Workspace: dir, Cmd: []string{"./build.sh"}, Env: h.env(nil)})
+func (h Host) Build(ctx context.Context, img, dir string, limits Limits, timeout time.Duration) (Usage, error) {
+	c, err := Run(ctx, RunOpts{
+		Image: img, Workspace: dir, Cmd: []string{"./build.sh"}, Env: h.env(nil),
+		CPUs: limits.CPUs, Memory: limits.Memory,
+	})
 	if err != nil {
 		return Usage{}, err
 	}

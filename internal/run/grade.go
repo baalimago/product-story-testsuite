@@ -68,7 +68,7 @@ func (r *runner) grade(ctx context.Context, it *status.Item, v suite.Version, ro
 		os.RemoveAll(dir)
 	}()
 	r.watch(nil, "build")
-	u, err := r.host.Build(ctx, r.langImage, dir, r.cfg.BuildTimeout)
+	u, err := r.host.Build(ctx, r.langImage, dir, r.cfg.Build, r.cfg.BuildTimeout)
 	r.watch(nil, "")
 	build := r.newStep(v, round, results.PhaseBuild, start)
 	setUsage(&build, u)

@@ -166,8 +166,11 @@ responses arrive, so a run overshoots by at most the calls in flight.
 every second: CPU time, memory now, peak memory, and memory-time (GiB·s).
 cgroup v2 (systemd or cgroupfs driver) and v1 are supported.
 
-**Limits.** The agent: `-agent-cpus 4 -agent-memory 4g -agent-timeout 1h`.
-The graded service: `-cpus 2 -memory 1g`. Containers run as root, so the agent
+**Limits.** Every container has a CPU and memory cap (Docker `--cpus`,
+`--memory` with no swap), the same for every language, and the caps are in
+`run.json`. The agent: `-agent-cpus 4 -agent-memory 4g -agent-timeout 1h`.
+`./build.sh`: `-build-cpus 4 -build-memory 4g -build-timeout 10m`. The
+graded service: `-cpus 2 -memory 1g`. Containers run as root, so the agent
 and `build.sh` can install anything; psts hands the files back to the host
 user afterwards.
 

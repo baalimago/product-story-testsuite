@@ -57,6 +57,7 @@ type Config struct {
 	Agent        sandbox.Limits
 	AgentTimeout time.Duration
 	Service      sandbox.Limits
+	Build        sandbox.Limits
 	BuildTimeout time.Duration
 	Wait         time.Duration
 	MaxProblems  int
@@ -175,6 +176,7 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 		HarnessVersion: r.harnessVersion(ctx), Model: r.cfg.Model, Auth: r.auth.Name,
 		Prompts: r.prompts.Version, MaxTokens: r.cfg.MaxTokens, Rounds: r.cfg.Rounds,
 		AgentCPUs: r.cfg.Agent.CPUs, AgentMemory: r.cfg.Agent.Memory,
+		BuildCPUs: r.cfg.Build.CPUs, BuildMemory: r.cfg.Build.Memory,
 		ServiceCPUs: r.cfg.Service.CPUs, ServiceMemory: r.cfg.Service.Memory,
 		Started: time.Now().UTC(),
 		Images: map[string]string{
@@ -575,6 +577,8 @@ func (r *runner) meters() status.Meters {
 	case "agent":
 		out.MemLimit = memBytes(r.cfg.Agent.Memory)
 		out.AgentCPU += u.CPU
+	case "build":
+		out.MemLimit = memBytes(r.cfg.Build.Memory)
 	case "service":
 		out.MemLimit = memBytes(r.cfg.Service.Memory)
 	}

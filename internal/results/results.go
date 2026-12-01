@@ -91,6 +91,8 @@ type Run struct {
 	Rounds         int               `json:"rounds"`
 	AgentCPUs      string            `json:"agent_cpus"`
 	AgentMemory    string            `json:"agent_memory"`
+	BuildCPUs      string            `json:"build_cpus"`
+	BuildMemory    string            `json:"build_memory"`
 	ServiceCPUs    string            `json:"service_cpus"`
 	ServiceMemory  string            `json:"service_memory"`
 	Started        time.Time         `json:"started"`
