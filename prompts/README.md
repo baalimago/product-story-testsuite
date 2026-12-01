@@ -27,3 +27,6 @@ They are Go `text/template`s. Available fields:
 - `v1`: the task and fix prompts of the first runs.
 - `v2`: the task says the service is load tested once the tests pass, and
   the fix prompt covers a failed speed gate as well as failed tests.
+- `v3`: adds "Build it to last." to the task, and nothing more: how to
+  build for the long term is left to the agent and what it knows of the
+  language and its ecosystem.
