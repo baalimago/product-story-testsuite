@@ -57,6 +57,7 @@ func Command() *command {
 	fs.DurationVar(&c.cfg.Bench.Warmup, "bench-warmup", c.cfg.Bench.Warmup, "warm-up before each benchmark scenario is measured")
 	fs.IntVar(&c.cfg.Bench.Animals, "bench-animals", c.cfg.Bench.Animals, "animals seeded before the benchmarks")
 	fs.DurationVar(&c.cfg.Bench.Timeout, "bench-timeout", c.cfg.Bench.Timeout, "a benchmark request without a response by then has timed out")
+	fs.BoolVar(&c.cfg.BenchFull, "bench-full", false, "run every benchmark scenario at every version, not only at checkpoints")
 	fs.Float64Var(&c.cfg.Bench.MaxTimeoutPct, "bench-max-timeouts", c.cfg.Bench.MaxTimeoutPct, "speed gate: percent of a scenario's requests that may time out before the version fails")
 	fs.IntVar(&c.cfg.MaxProblems, "max-problems", 25, "cap on distinct problems in a report; 0 = all")
 	c.flagset = fs
@@ -114,7 +115,10 @@ harness and model and shows the average and spread.
 	-build-cpus, -build-memory, -build-timeout   ./build.sh limits (default 4, 4g, 10m)
 	-cpus, -memory  graded service limits (default 2, 1g)
 	-bench-rate     benchmark requests per second; 0 = no benchmarks (default 200)
-	-bench-warmup, -bench-duration   per scenario (default 10s, 30s)
+	-bench-warmup, -bench-duration   per scenario (default 3s, 10s)
+	-bench-full     every scenario at every version (default: the mixed one,
+	                and all of them where one starts, at the end of each
+	                major and at the end of the run)
 	-bench-animals  animals seeded before the benchmarks (default 2000)
 	-bench-timeout  per request; slower counts as timed out (default 100ms)
 	-bench-max-timeouts   percent of requests that may time out (default 1)

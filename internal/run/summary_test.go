@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/baalimago/product-story-testsuite/internal/results"
@@ -83,5 +84,29 @@ func TestResumeBySession(t *testing.T) {
 	empty.harness.StateDir = "/psts-state"
 	if empty.resume(suite.MustVersion("1.1.0"), 1) {
 		t.Error("nothing to resume before the first turn")
+	}
+}
+
+func TestFullBenchAtCheckpoints(t *testing.T) {
+	var story []suite.Version
+	for _, v := range []string{"1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "2.0.0", "2.1.0", "2.2.0", "2.3.0", "3.0.0", "3.1.0"} {
+		story = append(story, suite.MustVersion(v))
+	}
+	r := &runner{story: story}
+	var full []string
+	for _, v := range story {
+		if r.fullBench(v) {
+			full = append(full, v.String())
+		}
+	}
+	// Scenarios start at 1.1.0, 1.2.0, 2.2.0 and 3.0.0; 1.4.0 and 2.3.0 end
+	// a major; 3.1.0 ends the run.
+	want := "1.1.0 1.2.0 1.4.0 2.2.0 2.3.0 3.0.0 3.1.0"
+	if got := strings.Join(full, " "); got != want {
+		t.Fatalf("full benchmarks at %s, want %s", got, want)
+	}
+	r.cfg.BenchFull = true
+	if !r.fullBench(story[3]) {
+		t.Fatal("-bench-full runs everything everywhere")
 	}
 }

@@ -60,6 +60,7 @@ type Config struct {
 	Service      sandbox.Limits
 	Build        sandbox.Limits
 	Bench        bench.Config // Rate 0 turns benchmarks off
+	BenchFull    bool         // every scenario at every version, not only at checkpoints
 	BuildTimeout time.Duration
 	Wait         time.Duration
 	MaxProblems  int
@@ -114,6 +115,8 @@ type runner struct {
 	kind     string        // what current is: agent, build, service
 	agentCPU time.Duration // finished agent turns
 	cost     float64       // what the harness reported for finished turns
+
+	story []suite.Version // the versions this run goes through
 
 	stepsFile *os.File
 	steps     []results.Step
@@ -201,7 +204,7 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 		ServiceCPUs: r.cfg.Service.CPUs, ServiceMemory: r.cfg.Service.Memory,
 		BenchRate: r.cfg.Bench.Rate, BenchWarmupSeconds: r.cfg.Bench.Warmup.Seconds(),
 		BenchSeconds: r.cfg.Bench.Duration.Seconds(), BenchAnimals: r.cfg.Bench.Animals,
-		BenchTimeoutSeconds: r.cfg.Bench.Timeout.Seconds(), BenchMaxTimeoutPct: r.cfg.Bench.MaxTimeoutPct,
+		BenchTimeoutSeconds: r.cfg.Bench.Timeout.Seconds(), BenchMaxTimeoutPct: r.cfg.Bench.MaxTimeoutPct, BenchFull: r.cfg.BenchFull,
 		Series: r.cfg.Series, Repeat: r.cfg.Repeat, Session: r.cfg.Session,
 		Started: time.Now().UTC(),
 		Images: map[string]string{
@@ -306,6 +309,7 @@ func (r *runner) plan() ([]suite.Version, error) {
 
 // versions runs every spec version in turn.
 func (r *runner) versions(ctx context.Context, vs []suite.Version) error {
+	r.story = vs
 	allPassed := true
 	for i, v := range vs {
 		prev := ""

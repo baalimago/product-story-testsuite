@@ -47,7 +47,7 @@ func quick() Config {
 func TestRunMeasuresEveryScenario(t *testing.T) {
 	srv, _ := fake(false)
 	defer srv.Close()
-	rows, err := Run(context.Background(), srv.URL, suite.MustVersion("3.0.0"), quick(), nil, nil)
+	rows, err := Run(context.Background(), srv.URL, suite.MustVersion("3.0.0"), quick(), Plan(suite.MustVersion("3.0.0"), true), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestRunMeasuresEveryScenario(t *testing.T) {
 			t.Errorf("%s: implausible result %+v", r.Scenario, r)
 		}
 	}
-	if !slices.Equal(names, []string{"lookup", "rooms", "placement", "reservations"}) {
+	if !slices.Equal(names, []string{Mixed, "lookup", "rooms", "placement", "reservations"}) {
 		t.Fatalf("scenarios %v", names)
 	}
 }
@@ -66,11 +66,11 @@ func TestRunMeasuresEveryScenario(t *testing.T) {
 func TestServerErrorsCount(t *testing.T) {
 	srv, _ := fake(true)
 	defer srv.Close()
-	rows, err := Run(context.Background(), srv.URL, suite.MustVersion("1.2.0"), quick(), nil, nil)
+	rows, err := Run(context.Background(), srv.URL, suite.MustVersion("1.2.0"), quick(), Plan(suite.MustVersion("1.2.0"), true), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 2 || rows[1].Scenario != "rooms" || rows[1].Errors == 0 || rows[1].Statuses["500"] != rows[1].Errors {
+	if len(rows) != 3 || rows[0].Errors == 0 || rows[2].Scenario != "rooms" || rows[2].Errors == 0 || rows[2].Statuses["500"] != rows[2].Errors {
 		t.Fatalf("500s not counted as errors: %+v", rows)
 	}
 }
@@ -78,7 +78,7 @@ func TestServerErrorsCount(t *testing.T) {
 func TestNothingBefore110(t *testing.T) {
 	srv, n := fake(false)
 	defer srv.Close()
-	rows, err := Run(context.Background(), srv.URL, suite.MustVersion("1.0.0"), quick(), nil, nil)
+	rows, err := Run(context.Background(), srv.URL, suite.MustVersion("1.0.0"), quick(), []string{Mixed}, nil, nil)
 	if err != nil || rows != nil || n.Load() != 0 {
 		t.Fatalf("1.0.0 has no benchmark, but got %v %v after %d requests", rows, err, n.Load())
 	}
@@ -96,5 +96,40 @@ func TestSlowGate(t *testing.T) {
 	}
 	if s := Slow(nil, fmt.Errorf("seeding: POST /reservations: timeout"), cfg); len(s) != 1 {
 		t.Fatalf("failed seeding should fail: %v", s)
+	}
+}
+
+func TestPlan(t *testing.T) {
+	v := suite.MustVersion("2.1.0")
+	if p := Plan(v, false); !slices.Equal(p, []string{Mixed}) {
+		t.Errorf("most versions run only the mix: %v", p)
+	}
+	if p := Plan(v, true); !slices.Equal(p, []string{Mixed, "lookup", "rooms"}) {
+		t.Errorf("full: %v", p)
+	}
+	if Plan(suite.MustVersion("1.0.0"), true) != nil {
+		t.Error("nothing before 1.1.0")
+	}
+	if !Introduces(suite.MustVersion("2.2.0")) || Introduces(v) {
+		t.Error("placement starts at 2.2.0")
+	}
+}
+
+func TestSeedOnceMeasureTwice(t *testing.T) {
+	srv, n := fake(false)
+	defer srv.Close()
+	s, err := Seed(context.Background(), srv.URL, suite.MustVersion("1.1.0"), quick(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seeded := n.Load()
+	for i := 0; i < 2; i++ {
+		rows, err := s.Measure(context.Background(), []string{Mixed}, nil)
+		if err != nil || len(rows) != 1 || rows[0].Requests < 60 {
+			t.Fatalf("measure %d: %+v %v", i, rows, err)
+		}
+	}
+	if n.Load()-seeded < 120 {
+		t.Fatal("measuring doesn't seed again but does send load")
 	}
 }

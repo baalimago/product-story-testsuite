@@ -116,6 +116,7 @@ type Run struct {
 	// out, and a scenario may have at most BenchMaxTimeoutPct of them.
 	BenchTimeoutSeconds float64 `json:"bench_timeout_seconds,omitempty"`
 	BenchMaxTimeoutPct  float64 `json:"bench_max_timeout_pct,omitempty"`
+	BenchFull           bool    `json:"bench_full,omitempty"` // every scenario at every version
 	// Series is shared by runs started together with psts grade -runs N;
 	// Repeat is the run's place in it, from 1.
 	Series string `json:"series,omitempty"`
@@ -192,6 +193,7 @@ type Bench struct {
 	CPUSeconds float64          `json:"cpu_seconds"` // the service's CPU time during the measured window
 	MemBytes   int64            `json:"mem_bytes"`   // the service's memory in use at the end
 	Statuses   map[string]int64 `json:"statuses,omitempty"`
+	Retried    bool             `json:"retried,omitempty"` // over the gate once; this is the second try
 }
 
 // Load reads run.json and steps.jsonl from a results directory.

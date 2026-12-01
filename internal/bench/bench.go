@@ -1,11 +1,13 @@
-// Package bench measures how fast a graded service is. After the last
-// round of a version, the service gets seeded through its public API and
-// then driven at a constant arrival rate, one scenario at a time. The
-// numbers are data for comparing solutions, not a pass/fail gate.
+// Package bench measures how fast a graded service is. Once a version's
+// tests pass, the service gets seeded through its public API and then
+// driven at a constant arrival rate. Too many timeouts fail the version
+// (see Slow).
 //
 // Scenarios are cumulative: one introduced at a version runs at every
 // later version too, adapted to that version's URLs and shapes, so a later
-// change that slows an old hot path shows up.
+// change that slows an old hot path shows up. Most versions run only the
+// mixed scenario, an even mix of every scenario so far; a full benchmark
+// runs each scenario on its own as well (see Plan).
 package bench
 
 import (
@@ -40,14 +42,42 @@ type Config struct {
 
 // Default is the load psts grade uses unless told otherwise.
 func Default() Config {
-	return Config{Rate: 200, Warmup: 10 * time.Second, Duration: 30 * time.Second, Animals: 2000, Timeout: 100 * time.Millisecond, MaxTimeoutPct: 1}
+	return Config{Rate: 200, Warmup: 3 * time.Second, Duration: 10 * time.Second, Animals: 2000, Timeout: 100 * time.Millisecond, MaxTimeoutPct: 1}
 }
 
 // Usage reads the service's CPU time and memory in use, for the CPU each
 // scenario costs. It may be nil.
 type Usage func() (cpu time.Duration, mem int64)
 
-// Applies lists the scenarios that run at v.
+// Mixed is the scenario every benchmarked version runs: an even mix of
+// the requests of every scenario that applies.
+const Mixed = "mixed"
+
+// Plan lists the scenarios to run at v: the mixed one, and with full every
+// scenario that applies on its own too. Nil when nothing is benchmarked
+// at v.
+func Plan(v suite.Version, full bool) []string {
+	as := Applies(v)
+	if len(as) == 0 {
+		return nil
+	}
+	if !full {
+		return []string{Mixed}
+	}
+	return append([]string{Mixed}, as...)
+}
+
+// Introduces says whether a scenario starts at v.
+func Introduces(v suite.Version) bool {
+	for _, sc := range scenarios {
+		if sc.since == v.String() {
+			return true
+		}
+	}
+	return false
+}
+
+// Applies lists the scenarios (besides the mixed one) that exist at v.
 func Applies(v suite.Version) []string {
 	var out []string
 	for _, sc := range scenarios {
@@ -69,7 +99,26 @@ type Progress struct {
 // Run seeds the service at baseURL and runs every scenario for v. Seeding
 // failures are returned as errors; request errors during a scenario are
 // counted in its result.
-func Run(ctx context.Context, baseURL string, v suite.Version, cfg Config, usage Usage, progress func(Progress)) ([]results.Bench, error) {
+func Run(ctx context.Context, baseURL string, v suite.Version, cfg Config, names []string, usage Usage, progress func(Progress)) ([]results.Bench, error) {
+	s, err := Seed(ctx, baseURL, v, cfg, progress)
+	if s == nil || err != nil {
+		return nil, err
+	}
+	return s.Measure(ctx, names, usage)
+}
+
+// Seeded is a service seeded for benchmarking; Measure can run more than
+// once on it, to give a slow result a second chance.
+type Seeded struct {
+	w        *world
+	v        suite.Version
+	cfg      Config
+	progress func(Progress)
+}
+
+// Seed fills the service at baseURL with the benchmark data for v. It
+// returns nil and no error when nothing is benchmarked at v.
+func Seed(ctx context.Context, baseURL string, v suite.Version, cfg Config, progress func(Progress)) (*Seeded, error) {
 	if len(Applies(v)) == 0 {
 		return nil, nil
 	}
@@ -80,9 +129,16 @@ func Run(ctx context.Context, baseURL string, v suite.Version, cfg Config, usage
 	if err := w.seed(ctx, progress); err != nil {
 		return nil, fmt.Errorf("seeding: %w", err)
 	}
+	return &Seeded{w: w, v: v, cfg: cfg, progress: progress}, nil
+}
+
+// Measure runs the named scenarios (see Plan) for the seeded version, in
+// order. Names that don't apply at the version are skipped.
+func (s *Seeded) Measure(ctx context.Context, names []string, usage Usage) ([]results.Bench, error) {
 	var out []results.Bench
-	for i, sc := range scenarios {
-		if !v.AtLeast(sc.since) {
+	for _, name := range names {
+		sc, seed, ok := s.scenario(name)
+		if !ok {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -90,10 +146,31 @@ func Run(ctx context.Context, baseURL string, v suite.Version, cfg Config, usage
 		}
 		// Each scenario gets the same random sequence on every run, so runs
 		// in different languages see the same requests.
-		rng := rand.New(rand.NewPCG(uint64(i+1), 0x5eed))
-		out = append(out, drive(ctx, w, sc, cfg, rng, usage, progress))
+		rng := rand.New(rand.NewPCG(seed, 0x5eed))
+		out = append(out, drive(ctx, s.w, sc, s.cfg, rng, usage, s.progress))
 	}
 	return out, nil
+}
+
+// scenario finds a scenario that applies at the seeded version, with its
+// random seed.
+func (s *Seeded) scenario(name string) (scenario, uint64, bool) {
+	var in []scenario
+	for i, sc := range scenarios {
+		if !s.v.AtLeast(sc.since) {
+			continue
+		}
+		if sc.name == name {
+			return sc, uint64(i + 1), true
+		}
+		in = append(in, sc)
+	}
+	if name != Mixed || len(in) == 0 {
+		return scenario{}, 0, false
+	}
+	return scenario{name: Mixed, next: func(w *world, rng *rand.Rand) op {
+		return in[rng.IntN(len(in))].next(w, rng)
+	}}, 0x313, true
 }
 
 // Timeouts is how many measured requests got no answer in time (or no
@@ -120,6 +197,13 @@ func Slow(rows []results.Bench, err error, cfg Config) []string {
 
 // Describe says what a scenario does, for the agent's report.
 func Describe(name string) string {
+	if name == Mixed {
+		var parts []string
+		for _, sc := range scenarios {
+			parts = append(parts, sc.name)
+		}
+		return "an even mix of the requests of the other scenarios (" + strings.Join(parts, ", ") + ") that exist at this version"
+	}
 	for _, sc := range scenarios {
 		if sc.name == name {
 			return sc.what

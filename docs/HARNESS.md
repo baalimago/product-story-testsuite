@@ -22,8 +22,9 @@ for version in -from .. -to:
     start    ./start.sh with fixed limits, wait for GET /health
     test     hidden tests over HTTP; report to reports/<v>-r<round>.md
     bench    once the tests pass (from 1.1.0): seed through the API, then
-             load at a fixed rate, one scenario at a time; too many
-             timeouts fail the version (the speed gate)
+             load at a fixed rate (the mixed scenario; every scenario
+             at checkpoints); too many timeouts, twice, fail the
+             version (the speed gate)
     while tests fail or the service is too slow, and rounds are left:
         REPORT.md + the fix prompt -> agent -> build -> start -> test -> bench
 write run.json and the summary
@@ -94,15 +95,25 @@ The load generator is part of psts (Go, no extra tool). It seeds the
 service through its public API (`-bench-animals`, default 2000, a fixed
 random mix of species, sexes, weights, heat and friendliness, 80%
 vaccinated; rooms of 20 mixed cages from 1.2.0; heat periods and 4000
-existing reservations at 3.0.0), then runs each scenario: a warm-up
-(`-bench-warmup`, 10s), then a constant arrival rate (`-bench-rate`, 200
-req/s) for `-bench-duration` (30s). Latency counts from when a request was
+existing reservations at 3.0.0), then runs the scenarios one at a time: a
+warm-up (`-bench-warmup`, 3s), then a constant arrival rate (`-bench-rate`,
+200 req/s) for `-bench-duration` (10s).
+
+Every benchmarked version runs `mixed`, an even mix of the requests of
+every scenario so far. A full benchmark runs each scenario on its own as
+well, at the checkpoints: where a scenario starts, at the last version of
+each major and at the end of the run (`-bench-full`: at every version).
+That says which hot path got slow without paying for all of them every
+time. A scenario over the gate runs once more on the same data and the
+second result counts (`retried` in the results), so a busy host doesn't
+fail a version alone. Latency counts from when a request was
 due, not when it was sent, so a service that falls behind can't hide its
 queue. Requests and data come from fixed random seeds, so every run sees
 the same load. `-bench-rate 0` turns benchmarks off.
 
 | Scenario | From | Mix |
 |----------|------|-----|
+| `mixed` | 1.1.0 | an even mix of the ones below that exist at the version |
 | `lookup` | 1.1.0 | filtered, paginated listing (following cursors); reads by id; check-in/out churn |
 | `rooms` | 1.2.0 | room list and room detail; animal location; churn |
 | `placement` | 2.2.0 | check-ins into a named room (species, heat and friendliness rules, many `409`s); filtered listing; room detail |

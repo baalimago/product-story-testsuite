@@ -146,7 +146,8 @@ Repeats: `series` (shared by the runs of one `psts grade -runs N`) and
 
 Benchmark load: `bench_rate`, `bench_warmup_seconds`, `bench_seconds`,
 `bench_animals` (`bench_rate` 0: benchmarks were off), and the speed gate:
-`bench_timeout_seconds`, `bench_max_timeout_pct`. Compare benchmark
+`bench_timeout_seconds`, `bench_max_timeout_pct`; `bench_full` when every
+scenario ran at every version (`-bench-full`). Compare benchmark
 numbers only between runs with the same load and limits.
 
 ## Benchmark entries
@@ -162,3 +163,4 @@ each in `bench.csv` (with `run`, `language`, `harness`, `model`, `version`).
 | `p50_ms`, `p90_ms`, `p99_ms`, `max_ms`, `mean_ms` | latency from when each request was due |
 | `cpu_seconds`, `mem_bytes` | the service's CPU time in the measured window, and memory in use at its end |
 | `statuses` | count per HTTP status (`error` for no response) |
+| `retried` | the scenario was over the speed gate once and ran again; these are the second try's numbers |

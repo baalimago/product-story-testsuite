@@ -225,7 +225,7 @@ func (r *runner) slowReport(v suite.Version, rows []results.Bench, slow []string
 	c := r.cfg.Bench
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n## The service is too slow under load\n\n")
-	fmt.Fprintf(&b, "Every test passed, then the service was load tested and failed. %d animals were registered through the API first, then each scenario below ran at %d requests per second for %s after a %s warm-up. The service had %s CPUs and %s of memory. A request without a response within %s counts as timed out, and at most %g%% of requests in a scenario may time out.\n\n",
+	fmt.Fprintf(&b, "Every test passed, then the service was load tested and failed. %d animals were registered through the API first, then each scenario below ran at %d requests per second for %s after a %s warm-up, and a scenario over the limit ran once more. The service had %s CPUs and %s of memory. A request without a response within %s counts as timed out, and at most %g%% of requests in a scenario may time out.\n\n",
 		c.Animals, c.Rate, c.Duration, c.Warmup, r.cfg.Service.CPUs, r.cfg.Service.Memory, c.Timeout, c.MaxTimeoutPct)
 	for _, s := range slow {
 		fmt.Fprintf(&b, "- %s\n", s)
@@ -281,6 +281,22 @@ func (r *runner) benchAt(v suite.Version) bool {
 	return r.cfg.Bench.Rate > 0 && len(bench.Applies(v)) > 0
 }
 
+// fullBench says whether v runs every scenario on its own, not only the
+// mix: where a scenario starts, at the last version of each major line,
+// and at the end of the run. That is enough to see which hot path got
+// slow, at a fraction of the time.
+func (r *runner) fullBench(v suite.Version) bool {
+	if r.cfg.BenchFull || bench.Introduces(v) {
+		return true
+	}
+	for i, s := range r.story {
+		if s == v {
+			return i == len(r.story)-1 || r.story[i+1].Major != v.Major
+		}
+	}
+	return true
+}
+
 // bench runs the benchmarks against the started service. The caller ends
 // the returned phase, once it knows whether the service was fast enough.
 func (r *runner) bench(ctx context.Context, it *status.Item, v suite.Version, svc *sandbox.Container) ([]results.Bench, *status.Phase, error) {
@@ -300,16 +316,40 @@ func (r *runner) bench(ctx context.Context, it *status.Item, v suite.Version, sv
 		}
 		return fmt.Sprintf("%s · %s requests · %d errors", p.Scenario, status.Count(p.Done), p.Errors)
 	})
-	r.board.Feed(fmt.Sprintf("psts  benchmark: %d req/s, %s per scenario (%s)", r.cfg.Bench.Rate, r.cfg.Bench.Duration, strings.Join(bench.Applies(v), ", ")))
+	plan := bench.Plan(v, r.fullBench(v))
+	r.board.Feed(fmt.Sprintf("psts  benchmark: %d req/s, %s per scenario (%s)", r.cfg.Bench.Rate, r.cfg.Bench.Duration, strings.Join(plan, ", ")))
 	usage := func() (time.Duration, int64) {
 		u := svc.Sampler.Usage()
 		return u.CPU, u.Mem
 	}
-	rows, err := bench.Run(ctx, svc.BaseURL, v, r.cfg.Bench, usage, func(p bench.Progress) {
+	seeded, err := bench.Seed(ctx, svc.BaseURL, v, r.cfg.Bench, func(p bench.Progress) {
 		mu.Lock()
 		last = p
 		mu.Unlock()
 	})
+	var rows []results.Bench
+	if err == nil {
+		rows, err = seeded.Measure(ctx, plan, usage)
+	}
+	// One retry: a scenario over the gate runs once more, and the second
+	// result counts. A busy host shouldn't fail a version on its own.
+	if err == nil && svc.Running() {
+		for i, row := range rows {
+			if len(bench.Slow([]results.Bench{row}, nil, r.cfg.Bench)) == 0 {
+				continue
+			}
+			r.board.Feed("psts  " + row.Scenario + " too slow, running it once more")
+			again, err2 := seeded.Measure(ctx, []string{row.Scenario}, usage)
+			if err2 != nil {
+				err = err2
+				break
+			}
+			if len(again) == 1 {
+				again[0].Retried = true
+				rows[i] = again[0]
+			}
+		}
+	}
 	if err != nil {
 		r.board.Feed("psts  benchmark failed: " + firstLine(err.Error()))
 		return rows, phase, err

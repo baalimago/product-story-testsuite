@@ -41,8 +41,9 @@ runs with fixed resource limits (2 vCPU, 1 GiB RAM by default) so results
 are comparable across languages and agents.
 
 **Shape of a run.** Seed data through the public API, warm up, then drive a
-constant arrival rate. The defaults (2000 animals, 200 req/s, 10 s warm-up,
-30 s measured) keep a full run short; the original proposal below is the
+constant arrival rate. The defaults (2000 animals, 200 req/s, 3 s warm-up,
+10 s measured, the mixed scenario except at checkpoints) keep a full run
+short; the original proposal below is the
 target once the numbers are calibrated against first real runs.
 
 **Checkpoints** (seed and load are the original proposals; the limits are
