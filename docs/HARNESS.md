@@ -146,7 +146,9 @@ each major and at the end of the run (`-bench-full`: at every version).
 That says which hot path got slow without paying for all of them every
 time. A scenario over the gate runs once more on the same data and the
 second result counts (`retried` in the results), so a busy host doesn't
-fail a version alone. Latency counts from when a request was
+fail a version alone. Runs in parallel on one host take turns at benchmarking (a
+file lock in the temp folder), so one run's load can't slow another's
+numbers; agent turns and tests still overlap. Latency counts from when a request was
 due, not when it was sent, so a service that falls behind can't hide its
 queue. Requests and data come from fixed random seeds, so every run sees
 the same load. `-bench-rate 0` turns benchmarks off.

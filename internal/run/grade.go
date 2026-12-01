@@ -364,6 +364,13 @@ func (r *runner) bench(ctx context.Context, it *status.Item, v suite.Version, sv
 		}
 		return fmt.Sprintf("%s · %s requests · %d errors", p.Scenario, status.Count(p.Done), p.Errors)
 	})
+	// Runs in parallel on one host take turns at benchmarking, so one run's
+	// load doesn't slow another's numbers.
+	unlock, err := benchLock(ctx, func() { r.board.Feed("psts  waiting for another run's benchmark to finish") })
+	if err != nil {
+		return nil, phase, err
+	}
+	defer unlock()
 	plan := bench.Plan(v, r.fullBench(v))
 	r.board.Feed(fmt.Sprintf("psts  benchmark: %d req/s, %s per scenario (%s)", r.cfg.Bench.Rate, r.cfg.Bench.Duration, strings.Join(plan, ", ")))
 	usage := func() (time.Duration, int64) {
