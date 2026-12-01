@@ -12,7 +12,8 @@ psts report results                # -> report/report.html + runs.csv, versions.
 `report.html` is one self-contained page: a table of runs, totals per run
 (tokens, agent time, agent CPU, harness-reported cost) and lines across the
 spec versions (tokens so far, tokens per version, agent time, fix rounds,
-first-try pass rate, workspace lines, build time, service peak memory) and,
+first-try pass rate, workspace lines, build time, service peak memory,
+service crashes) and,
 per benchmark scenario, p99 latency and service CPU per request across the
 versions.
 Colour is the language. The CSVs hold the same numbers for a notebook or a
@@ -55,6 +56,8 @@ ends with a `bench` row (see [HARNESS.md](HARNESS.md#benchmarks)).
 | `harness_cost_usd`, `harness_turns` | agent | what the harness reports about itself, when it does (Claude Code does) |
 | `exit_code` | agent | the harness's exit status |
 | `tests_passed`, `tests_total`, `problems` | test | `problems` is the number of distinct root causes in the report |
+| `service_crashed`, `service_exit_code`, `service_oom_killed` | test, bench | the service died during the phase, with its exit code (a Rust panic is 101, a Go panic 2; 137 with `service_oom_killed` is the memory limit). Its last 200 log lines are kept in `logs/<v>-r<round>-<phase>-crash.log` |
+| `crash_test` | test | the first test whose request got no answer once the service was down: where it died |
 | `bench` | bench | one entry per scenario, fields below |
 | `detail` | any | why a phase failed or stopped |
 
@@ -70,7 +73,7 @@ Totals: `tokens_*`, `model_calls`, `harness_cost_usd`, `agent_seconds`,
 `versions`, one per spec version: `passed`, `fix_rounds`,
 `first_try_passed`, `final_passed`, `tests_total`, `tokens_total`,
 `model_calls`, `harness_cost_usd`, `agent_seconds`, `agent_cpu_seconds`,
-`build_seconds`, `workspace_lines`, `service_peak_mem_bytes`, `bench`.
+`build_seconds`, `workspace_lines`, `service_peak_mem_bytes`, `service_crashes` (test and bench phases in which the service died, over all rounds), `bench`. `service_crashes` is also summed for the whole run.
 
 Benchmark load: `bench_rate`, `bench_warmup_seconds`, `bench_seconds`,
 `bench_animals` (`bench_rate` 0: benchmarks were off). Compare benchmark

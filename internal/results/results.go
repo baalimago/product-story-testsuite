@@ -72,6 +72,14 @@ type Step struct {
 	TestsTotal  int `json:"tests_total"`
 	Problems    int `json:"problems"` // distinct root causes in the report
 
+	// Test and bench phases: whether the service died during the phase,
+	// how (exit code; out of memory), and, for tests, the test it died on:
+	// the one whose request got no answer first.
+	ServiceCrashed   bool   `json:"service_crashed,omitempty"`
+	ServiceExitCode  int    `json:"service_exit_code,omitempty"`
+	ServiceOOMKilled bool   `json:"service_oom_killed,omitempty"`
+	CrashTest        string `json:"crash_test,omitempty"`
+
 	// Bench phases: one entry per scenario.
 	Bench []Bench `json:"bench,omitempty"`
 
@@ -120,6 +128,7 @@ type Run struct {
 	AgentCPUSeconds  float64 `json:"agent_cpu_seconds"`
 
 	VersionsPassed int       `json:"versions_passed"`
+	ServiceCrashes int       `json:"service_crashes"`
 	Versions       []Version `json:"versions"`
 }
 
@@ -139,6 +148,9 @@ type Version struct {
 	BuildSeconds    float64 `json:"build_seconds"`
 	WorkspaceLines  int64   `json:"workspace_lines"`
 	ServicePeakMem  int64   `json:"service_peak_mem_bytes"`
+	// ServiceCrashes counts the test and bench phases in which the service
+	// died, over all rounds.
+	ServiceCrashes int `json:"service_crashes"`
 	// Bench is the load benchmark after the version's last round.
 	Bench []Bench `json:"bench,omitempty"`
 }

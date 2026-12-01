@@ -530,6 +530,9 @@ func harnessResult(log string) (float64, int64) {
 func summarise(version string, steps []results.Step) results.Version {
 	vr := results.Version{Version: version}
 	for _, s := range steps {
+		if s.ServiceCrashed {
+			vr.ServiceCrashes++
+		}
 		switch s.Phase {
 		case results.PhaseAgent:
 			vr.TokensTotal += s.TokensTotal
@@ -668,8 +671,9 @@ func (r *runner) finish(err error) {
 	t, calls := r.meter.Total()
 	rec.TokensInput, rec.TokensOutput, rec.TokensCacheWrite, rec.TokensCacheRead = t.Input, t.Output, t.CacheWrite, t.CacheRead
 	rec.TokensTotal, rec.ModelCalls = t.Total(), calls
-	rec.VersionsPassed, rec.HarnessCostUSD, rec.AgentSeconds, rec.AgentCPUSeconds = 0, 0, 0, 0
+	rec.VersionsPassed, rec.HarnessCostUSD, rec.AgentSeconds, rec.AgentCPUSeconds, rec.ServiceCrashes = 0, 0, 0, 0, 0
 	for _, v := range rec.Versions {
+		rec.ServiceCrashes += v.ServiceCrashes
 		if v.Passed {
 			rec.VersionsPassed++
 		}

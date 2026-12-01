@@ -216,6 +216,26 @@ func (c *Container) Running() bool {
 	return err == nil && strings.TrimSpace(string(out)) == "true"
 }
 
+// Exit is how a container ended.
+type Exit struct {
+	Code      int
+	OOMKilled bool // killed by the kernel for going over its memory limit
+}
+
+// Exited reports whether the container has stopped, and how.
+func (c *Container) Exited() (Exit, bool) {
+	out, err := docker(context.Background(), "inspect", "-f", "{{.State.Running}} {{.State.ExitCode}} {{.State.OOMKilled}}", c.ID)
+	if err != nil {
+		return Exit{Code: -1}, true
+	}
+	f := strings.Fields(string(out))
+	if len(f) != 3 || f[0] == "true" {
+		return Exit{}, false
+	}
+	code, _ := strconv.Atoi(f[1])
+	return Exit{Code: code, OOMKilled: f[2] == "true"}, true
+}
+
 // Logs returns the last lines of the container's output.
 func (c *Container) Logs(lines int) string {
 	out, _ := docker(context.Background(), "logs", "--tail", fmt.Sprint(lines), c.ID)

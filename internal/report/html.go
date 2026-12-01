@@ -30,6 +30,7 @@ func WriteHTML(w io.Writer, d Data) error {
 			Agent:    status.Duration(secs(r.AgentSeconds)),
 			AgentCPU: status.Duration(secs(r.AgentCPUSeconds)),
 			Lines:    status.Count(lastLines(r)),
+			Crashes:  fmt.Sprint(r.ServiceCrashes),
 			Stopped:  r.Stopped,
 		})
 	}
@@ -66,6 +67,7 @@ func WriteHTML(w io.Writer, d Data) error {
 		{"Lines in the workspace", func(v results.Version) float64 { return float64(v.WorkspaceLines) }, countF, false},
 		{"Build time", func(v results.Version) float64 { return v.BuildSeconds }, durF, false},
 		{"Service peak memory", func(v results.Version) float64 { return float64(v.ServicePeakMem) }, bytesF, false},
+		{"Service crashes during tests or benchmarks", func(v results.Version) float64 { return float64(v.ServiceCrashes) }, plainF, false},
 	}
 	// Benchmarks: per scenario, how slow the slowest 1% of requests were and
 	// how much CPU the service spent per request.
@@ -144,8 +146,8 @@ type legendItem struct {
 }
 
 type runRow struct {
-	Label, Passed, Tokens, Cost, Agent, AgentCPU, Lines, Stopped string
-	Slot                                                         int
+	Label, Passed, Tokens, Cost, Agent, AgentCPU, Lines, Crashes, Stopped string
+	Slot                                                                  int
 }
 
 type bar struct {
@@ -401,8 +403,8 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 <p class="muted">{{len .Runs}} run(s), generated {{.Generated}}. Colour is the language. Hover a point for its run and value. The same numbers are in runs.csv, versions.csv and steps.csv next to this page.</p>
 <div class="legend">{{range .Languages}}<span><i class="sw" style="background:var(--s{{.Slot}})"></i>{{.Name}}</span>{{end}}</div>
 <h2>Runs</h2>
-<div class="table"><table><thead><tr><th>Run</th><th class="n">Versions passed</th><th class="n">Tokens</th><th class="n">Harness cost</th><th class="n">Agent time</th><th class="n">Agent CPU</th><th class="n">Lines</th><th>Stopped</th></tr></thead><tbody>
-{{range .Runs}}<tr><td><i class="sw" style="background:var(--s{{.Slot}})"></i> {{.Label}}</td><td class="n">{{.Passed}}</td><td class="n">{{.Tokens}}</td><td class="n">{{.Cost}}</td><td class="n">{{.Agent}}</td><td class="n">{{.AgentCPU}}</td><td class="n">{{.Lines}}</td><td>{{.Stopped}}</td></tr>
+<div class="table"><table><thead><tr><th>Run</th><th class="n">Versions passed</th><th class="n">Tokens</th><th class="n">Harness cost</th><th class="n">Agent time</th><th class="n">Agent CPU</th><th class="n">Lines</th><th class="n">Service crashes</th><th>Stopped</th></tr></thead><tbody>
+{{range .Runs}}<tr><td><i class="sw" style="background:var(--s{{.Slot}})"></i> {{.Label}}</td><td class="n">{{.Passed}}</td><td class="n">{{.Tokens}}</td><td class="n">{{.Cost}}</td><td class="n">{{.Agent}}</td><td class="n">{{.AgentCPU}}</td><td class="n">{{.Lines}}</td><td class="n">{{.Crashes}}</td><td>{{.Stopped}}</td></tr>
 {{end}}</tbody></table></div>
 <h2>Totals</h2><div class="grid2">{{range .Bars}}{{.}}{{end}}</div>
 <h2>Across the story</h2><div class="grid2">{{range .Lines}}{{.}}{{end}}</div>

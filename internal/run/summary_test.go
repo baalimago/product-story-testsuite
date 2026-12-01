@@ -11,7 +11,7 @@ func TestSummariseFoldsRounds(t *testing.T) {
 	steps := []results.Step{
 		{Phase: results.PhaseAgent, Round: 0, TokensTotal: 100, Seconds: 10, WorkspaceLines: 50},
 		{Phase: results.PhaseBuild, Round: 0, Seconds: 2},
-		{Phase: results.PhaseTest, Round: 0, TestsPassed: 3, TestsTotal: 10, PeakMemBytes: 5},
+		{Phase: results.PhaseTest, Round: 0, TestsPassed: 3, TestsTotal: 10, PeakMemBytes: 5, ServiceCrashed: true, ServiceExitCode: 101},
 		{Phase: results.PhaseAgent, Round: 1, TokensTotal: 40, Seconds: 4, WorkspaceLines: 60},
 		{Phase: results.PhaseBuild, Round: 1, Seconds: 1},
 		{Phase: results.PhaseTest, Round: 1, OK: true, TestsPassed: 10, TestsTotal: 10, PeakMemBytes: 7},
@@ -21,7 +21,7 @@ func TestSummariseFoldsRounds(t *testing.T) {
 	want := results.Version{
 		Version: "1.0.0", Passed: true, FixRounds: 1, FirstTryPassed: 3, FinalPassed: 10, TestsTotal: 10,
 		TokensTotal: 140, AgentSeconds: 14, BuildSeconds: 3, WorkspaceLines: 60, ServicePeakMem: 7,
-		Bench: []results.Bench{{Scenario: "lookup", P99Ms: 4}},
+		ServiceCrashes: 1, Bench: []results.Bench{{Scenario: "lookup", P99Ms: 4}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v\nwant %+v", got, want)

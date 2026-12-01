@@ -143,28 +143,42 @@ func (r *runner) grade(ctx context.Context, it *status.Item, v suite.Version, ro
 		return res, err
 	}
 	all := make([]suite.Result, 0, len(tests))
+	crashTest := ""
 	for _, tc := range tests {
 		rs := suite.Run(env, []suite.Test{tc})
 		all = append(all, rs...)
 		ran.Add(1)
 		if rs[0].Passed {
 			passed.Add(1)
-		} else {
-			r.board.Feed("✗ " + tc.ID + "  " + tc.Title)
+			continue
+		}
+		r.board.Feed("✗ " + tc.ID + "  " + tc.Title)
+		// The first test whose request got no answer is where a crash shows;
+		// only then is it worth asking Docker.
+		if crashTest == "" && noAnswer(rs[0]) {
+			if _, down := svc.Exited(); down {
+				crashTest = tc.ID
+			}
 		}
 	}
 	res.Summary = suite.Summarise(v, all)
 	suite.WriteReport(&report, res.Summary, r.cfg.MaxProblems)
 	test = r.newStep(v, round, results.PhaseTest, start)
 	test.OK, test.TestsPassed, test.TestsTotal, test.Problems = res.Summary.Failed == 0, res.Summary.Passed, res.Summary.Total, len(res.Summary.Groups)
-	if !svc.Running() {
-		fmt.Fprintf(&report, "\n## The service stopped during the tests\n\n```\n%s\n```\n", svc.Logs(60))
-		test.Detail = "service stopped during the tests"
+	crash := ""
+	if exit, down := svc.Exited(); down {
+		crash = r.crashed(&test, svc, exit, crashTest, fmt.Sprintf("%s-r%d-test", v, round))
+		fmt.Fprintf(&report, "\n## The service stopped during the tests\n\n%s.\n\n```\n%s\n```\n", upper(crash), svc.Logs(60))
+		test.Detail = crash
 	}
 	res.Report = report.String()
 	detail := fmt.Sprintf("%d/%d passed", res.Summary.Passed, res.Summary.Total)
-	if n := len(res.Summary.Groups); n > 0 {
-		detail += fmt.Sprintf(", %d problem%s", n, plural(n))
+	if res.Summary.Failed > 0 {
+		n := len(res.Summary.Groups)
+		detail += fmt.Sprintf(" · %d failing from %d cause%s", res.Summary.Failed, n, plural(n))
+	}
+	if crash != "" {
+		detail += " · " + crash
 	}
 	phase.Done(res.passed(), detail)
 	r.board.Feed("psts  tests: " + detail)
@@ -184,8 +198,45 @@ func (r *runner) grade(ctx context.Context, it *status.Item, v suite.Version, ro
 			}
 			benched.Detail = firstLine(err.Error())
 		}
+		if exit, down := svc.Exited(); down {
+			benched.OK = false
+			benched.Detail = r.crashed(&benched, svc, exit, "", fmt.Sprintf("%s-r%d-bench", v, round))
+			r.board.Feed("psts  " + benched.Detail)
+		}
 	}
 	return res, nil
+}
+
+// crashed records that the service died during a phase, keeps its last log
+// lines in logs/<name>-crash.log, and describes the crash.
+func (r *runner) crashed(s *results.Step, svc *sandbox.Container, exit sandbox.Exit, test, name string) string {
+	s.ServiceCrashed, s.ServiceExitCode, s.ServiceOOMKilled, s.CrashTest = true, exit.Code, exit.OOMKilled, test
+	_ = os.WriteFile(filepath.Join(r.cfg.Out, "logs", name+"-crash.log"), []byte(svc.Logs(200)), 0o644)
+	what := fmt.Sprintf("service crashed (exit %d)", exit.Code)
+	if exit.OOMKilled {
+		what = "service killed for using more than " + r.cfg.Service.Memory + " memory"
+	}
+	if test != "" {
+		what += " at " + test
+	}
+	return what
+}
+
+// noAnswer says whether a test failed because a request got no response.
+func noAnswer(res suite.Result) bool {
+	for _, f := range res.Failures {
+		if f.Kind == suite.KindTransport {
+			return true
+		}
+	}
+	return false
+}
+
+func upper(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }
 
 // benchAt says whether v gets benchmarked.
