@@ -89,6 +89,30 @@ func runMetrics(scenarios []string, newest string) []runMetric {
 			return r.sumA(func(a analysis.Version) float64 { return float64(a.Builds) })
 		}, plainF, "Shell commands that compiled, type checked or installed dependencies."},
 		{"Service crashes", "Crashes", func(r run) float64 { return float64(r.ServiceCrashes) }, plainF, "Test and benchmark phases in which the service died."},
+		{"How fast changes get dearer as the code grows", "Cost slope", costSlope, money,
+			"Extra cost of a version per 1,000 lines of code the agent started it with (least squares over the versions). Near zero: a big codebase is no harder to change than a small one."},
+		{"Rewrites", "Rewrites", func(r run) float64 {
+			return r.sumA(func(a analysis.Version) float64 { return b2f(a.Rewrite) })
+		}, plainF, "Versions that kept less than 40% of the previous version's code: thrown away, not changed."},
+		{"First version's code still there at the end", "Survival", func(r run) float64 {
+			if len(r.A.Versions) < 2 {
+				return nan()
+			}
+			return 100 * r.A.Versions[0].Survival
+		}, pctF, "Of the source lines written for the first version, the share git blame still finds at the last one."},
+		{"Regressions", "Regressions", func(r run) float64 {
+			return r.sumA(func(a analysis.Version) float64 { return float64(a.Regressions) })
+		}, plainF, "Tests that passed at the end of a version and failed on the next version's first try, summed."},
+		{"Source files touched per version", "", func(r run) float64 {
+			if len(r.A.Versions) < 2 {
+				return nan()
+			}
+			s := 0.0
+			for _, a := range r.A.Versions[1:] {
+				s += float64(a.FilesTouched)
+			}
+			return s / float64(len(r.A.Versions)-1)
+		}, plainF, "Mean over the versions after the first: how far a change spreads."},
 	}
 	for _, sc := range scenarios {
 		sc := sc
@@ -157,6 +181,18 @@ func verMetrics(scenarios []string) []verMetric {
 			return code(v, func(a analysis.Version) float64 { return float64(a.HTTPProbes) })
 		}, plainF},
 		{"Build time", func(v version) float64 { return v.BuildSeconds }, durF},
+		{"Previous version's code kept", func(v version) float64 {
+			return code(v, func(a analysis.Version) float64 { return 100 * a.Kept })
+		}, pctF},
+		{"Source files touched", func(v version) float64 {
+			return code(v, func(a analysis.Version) float64 { return float64(a.FilesTouched) })
+		}, plainF},
+		{"Regressions", func(v version) float64 {
+			return code(v, func(a analysis.Version) float64 { return float64(a.Regressions) })
+		}, plainF},
+		{"This version's new lines still there at the end", func(v version) float64 {
+			return code(v, func(a analysis.Version) float64 { return 100 * a.Survival })
+		}, pctF},
 	}
 	for _, sc := range scenarios {
 		sc := sc
@@ -172,3 +208,47 @@ func verMetrics(scenarios []string) []verMetric {
 
 func pctF(v float64) string  { return plainF(math.Round(v*10)/10) + "%" }
 func msFmt(v float64) string { return plainF(v) + " ms" }
+
+func b2f(b bool) float64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// costSlope is the least-squares slope of a version's cost against the
+// code lines at the start of it (the previous version's), per 1,000 lines.
+func costSlope(r run) float64 {
+	var xs, ys []float64
+	for i := 1; i < len(r.A.Versions); i++ {
+		v := r.version(r.A.Versions[i].Version)
+		if !v.Has {
+			continue
+		}
+		xs = append(xs, float64(r.A.Versions[i-1].CodeLines))
+		ys = append(ys, v.HarnessCostUSD)
+	}
+	return 1000 * slope(xs, ys)
+}
+
+func slope(xs, ys []float64) float64 {
+	n := float64(len(xs))
+	if n < 3 {
+		return nan()
+	}
+	var mx, my float64
+	for i := range xs {
+		mx += xs[i]
+		my += ys[i]
+	}
+	mx, my = mx/n, my/n
+	var sxy, sxx float64
+	for i := range xs {
+		sxy += (xs[i] - mx) * (ys[i] - my)
+		sxx += (xs[i] - mx) * (xs[i] - mx)
+	}
+	if sxx == 0 {
+		return nan()
+	}
+	return sxy / sxx
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"hash/fnv"
+	"math"
 	"path"
 	"regexp"
 	"strings"
@@ -291,4 +292,19 @@ func (a fingerprint) jaccard(b fingerprint) float64 {
 		}
 	}
 	return float64(both) / float64(len(a)+len(b)-both)
+}
+
+// kept is the share of a's sequences that are still in b: how much of the
+// old code the new code keeps, however much it adds.
+func (a fingerprint) kept(b fingerprint) float64 {
+	if len(a) == 0 {
+		return math.NaN()
+	}
+	n := 0
+	for h := range a {
+		if _, ok := b[h]; ok {
+			n++
+		}
+	}
+	return float64(n) / float64(len(a))
 }

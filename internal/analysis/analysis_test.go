@@ -148,3 +148,36 @@ func TestRustInlineTestsAndDeps(t *testing.T) {
 		t.Fatalf("%+v", c)
 	}
 }
+
+func TestChangesSurvivalRewritesRegressions(t *testing.T) {
+	dir := workspace(t, map[string]map[string]string{
+		"1.0.0": {"main.go": mainGo, "SPEC/openapi.yaml": "a: 1\n"},
+		"1.1.0": {"serve.go": serveGo, "SPEC/openapi.yaml": "a: 2\nb: 1\n"},
+		"1.2.0": {"main.go": "", "serve.go": "", "app.go": testGo},
+	}, []string{"1.0.0", "1.1.0", "1.2.0"})
+	reports := filepath.Join(dir, "reports")
+	os.MkdirAll(reports, 0o755)
+	write := func(name, body string) { os.WriteFile(filepath.Join(reports, name), []byte(body), 0o644) }
+	write("1.0.0-r0.json", `{"results":[{"id":"a","passed":false},{"id":"b","passed":true}]}`)
+	write("1.0.0-r1.json", `{"results":[{"id":"a","passed":true},{"id":"b","passed":true}]}`)
+	write("1.1.0-r0.json", `{"results":[{"id":"a","passed":false},{"id":"b","passed":true},{"id":"c","passed":false}]}`)
+
+	r, err := Load(context.Background(), dir, []string{"1.0.0", "1.1.0", "1.2.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v0, v1, v2 := r.Versions[0].Change, r.Versions[1].Change, r.Versions[2].Change
+	if v0.FilesTouched != 1 || v0.SpecLines != 1 || v1.FilesTouched != 1 || v1.SpecLines != 3 {
+		t.Errorf("touched and spec: %+v %+v", v0, v1)
+	}
+	// 1.2.0 deleted everything earlier versions wrote.
+	if v0.Survival != 0 || v1.Survival != 0 || v2.Survival != 1 {
+		t.Errorf("survival: %v %v %v", v0.Survival, v1.Survival, v2.Survival)
+	}
+	if v1.Rewrite || !v2.Rewrite {
+		t.Errorf("1.2.0 replaced the code: %v %v", v1.Kept, v2.Kept)
+	}
+	if v1.Regressions != 1 {
+		t.Errorf("a passed at the end of 1.0.0 and fails at 1.1.0: %d", v1.Regressions)
+	}
+}

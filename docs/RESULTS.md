@@ -70,6 +70,23 @@ string contents left out: 100% is the same code, independent solutions to
 the same task in the same language land well below. A group's similarity
 is the mean over all pairs of its runs.
 
+**Maintainability**: what keeping a codebase alive costs, from version to
+version of one run (also in `code.csv`):
+
+| Field | Meaning |
+|-------|---------|
+| `files_touched` | source files added, changed or removed since the previous version: how far a change spreads |
+| `spec_lines_changed` | lines changed in `SPEC/openapi.yaml`: how big the asked-for change was, to set `files_touched` against |
+| `kept_from_previous` | share of the previous version's five-token sequences still in this one. Adding code doesn't lower it; replacing code does |
+| `rewrite` | `kept_from_previous` under 40%: most of the old code was thrown away |
+| `survival` | of the source lines this version added, the share `git blame` still finds at the last version |
+| `regressions` | tests that passed at the end of the previous version and fail on this version's first try |
+
+Per run the report adds the **cost slope**: the least-squares slope of a
+version's cost against the code lines it started with, in dollars per
+1,000 lines. Near zero means a big codebase is no harder to change than a
+small one; the steeper it is, the more each line costs to carry.
+
 Report files:
 
 | File | One row per |

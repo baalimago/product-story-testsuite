@@ -33,6 +33,7 @@ type Version struct {
 	Version string `json:"version"`
 	Code
 	Agent
+	Change
 	print fingerprint
 }
 
@@ -84,6 +85,9 @@ func Load(ctx context.Context, dir string, versions []string) (Run, error) {
 		av.Agent = agentLogs(filepath.Join(dir, "logs"), v)
 		out.Versions = append(out.Versions, av)
 		prev = v
+	}
+	if err := changes(ctx, dir, ws, &out); err != nil {
+		return out, fmt.Errorf("%s: %w", ws, err)
 	}
 	return out, nil
 }
