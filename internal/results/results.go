@@ -1,0 +1,162 @@
+// Package results is the recorded output of a run, in a shape meant for
+// analysis: every row in steps.jsonl carries the run's identity (run,
+// language, harness, model), so rows from any number of runs can be
+// concatenated and grouped without joins. docs/RESULTS.md describes the
+// fields; Schema changes when a field changes meaning or goes away.
+package results
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// Schema is the version of this format.
+const Schema = 1
+
+// Phases, in the order they happen within one round.
+const (
+	PhaseAgent = "agent"
+	PhaseBuild = "build"
+	PhaseStart = "start"
+	PhaseTest  = "test"
+)
+
+// Step is one line of steps.jsonl: one phase of one round of one version.
+type Step struct {
+	Schema   int    `json:"schema"`
+	Run      string `json:"run"`
+	Language string `json:"language"`
+	Harness  string `json:"harness"`
+	Model    string `json:"model"`
+	Version  string `json:"version"`
+	Round    int    `json:"round"` // 0 = the task, 1.. = fix rounds
+	Phase    string `json:"phase"`
+	OK       bool   `json:"ok"`
+
+	Started time.Time `json:"started"`
+	Seconds float64   `json:"seconds"`
+
+	// Model use during the phase (agent phases only).
+	TokensInput      int64 `json:"tokens_input"`
+	TokensOutput     int64 `json:"tokens_output"`
+	TokensCacheWrite int64 `json:"tokens_cache_write"`
+	TokensCacheRead  int64 `json:"tokens_cache_read"`
+	TokensTotal      int64 `json:"tokens_total"`
+	ModelCalls       int64 `json:"model_calls"`
+
+	// The container the phase ran in: the agent's, the build's, or the
+	// service's (start and test share it, so test holds the service's
+	// totals).
+	CPUSeconds    float64 `json:"cpu_seconds"`
+	PeakMemBytes  int64   `json:"peak_mem_bytes"`
+	MemGiBSeconds float64 `json:"mem_gib_seconds"`
+
+	// After an agent phase: the workspace as committed (tracked files).
+	WorkspaceFiles int64 `json:"workspace_files,omitempty"`
+	WorkspaceLines int64 `json:"workspace_lines,omitempty"`
+	WorkspaceBytes int64 `json:"workspace_bytes,omitempty"`
+
+	// What the harness reported about itself, when it does (Claude Code's
+	// JSON result does).
+	HarnessCostUSD float64 `json:"harness_cost_usd,omitempty"`
+	HarnessTurns   int64   `json:"harness_turns,omitempty"`
+	ExitCode       int     `json:"exit_code"`
+
+	// Test phases.
+	TestsPassed int `json:"tests_passed"`
+	TestsTotal  int `json:"tests_total"`
+	Problems    int `json:"problems"` // distinct root causes in the report
+
+	Detail string `json:"detail,omitempty"`
+}
+
+// Run is run.json.
+type Run struct {
+	Schema         int               `json:"schema"`
+	Run            string            `json:"run"`
+	PSTS           string            `json:"psts"`
+	Language       string            `json:"language"`
+	LanguageName   string            `json:"language_name"`
+	Harness        string            `json:"harness"`
+	HarnessVersion string            `json:"harness_version"`
+	Model          string            `json:"model"`
+	Auth           string            `json:"auth"`
+	Prompts        string            `json:"prompts"`
+	Images         map[string]string `json:"images"`
+	MaxTokens      int64             `json:"max_tokens"`
+	Rounds         int               `json:"rounds"`
+	AgentCPUs      string            `json:"agent_cpus"`
+	AgentMemory    string            `json:"agent_memory"`
+	ServiceCPUs    string            `json:"service_cpus"`
+	ServiceMemory  string            `json:"service_memory"`
+	Started        time.Time         `json:"started"`
+	Ended          time.Time         `json:"ended"`
+	Seconds        float64           `json:"seconds"`
+	Stopped        string            `json:"stopped,omitempty"`
+
+	TokensInput      int64   `json:"tokens_input"`
+	TokensOutput     int64   `json:"tokens_output"`
+	TokensCacheWrite int64   `json:"tokens_cache_write"`
+	TokensCacheRead  int64   `json:"tokens_cache_read"`
+	TokensTotal      int64   `json:"tokens_total"`
+	ModelCalls       int64   `json:"model_calls"`
+	HarnessCostUSD   float64 `json:"harness_cost_usd"`
+	AgentSeconds     float64 `json:"agent_seconds"`
+	AgentCPUSeconds  float64 `json:"agent_cpu_seconds"`
+
+	VersionsPassed int       `json:"versions_passed"`
+	Versions       []Version `json:"versions"`
+}
+
+// Version is how one spec version went, summed over its rounds.
+type Version struct {
+	Version         string  `json:"version"`
+	Passed          bool    `json:"passed"`
+	FixRounds       int     `json:"fix_rounds"`
+	FirstTryPassed  int     `json:"first_try_passed"`
+	FinalPassed     int     `json:"final_passed"`
+	TestsTotal      int     `json:"tests_total"`
+	TokensTotal     int64   `json:"tokens_total"`
+	ModelCalls      int64   `json:"model_calls"`
+	HarnessCostUSD  float64 `json:"harness_cost_usd"`
+	AgentSeconds    float64 `json:"agent_seconds"`
+	AgentCPUSeconds float64 `json:"agent_cpu_seconds"`
+	BuildSeconds    float64 `json:"build_seconds"`
+	WorkspaceLines  int64   `json:"workspace_lines"`
+	ServicePeakMem  int64   `json:"service_peak_mem_bytes"`
+}
+
+// Load reads run.json and steps.jsonl from a results directory.
+func Load(dir string) (Run, []Step, error) {
+	var run Run
+	b, err := os.ReadFile(filepath.Join(dir, "run.json"))
+	if err != nil {
+		return run, nil, err
+	}
+	if err := json.Unmarshal(b, &run); err != nil {
+		return run, nil, fmt.Errorf("%s/run.json: %w", dir, err)
+	}
+	if run.Schema != Schema {
+		return run, nil, fmt.Errorf("%s: results schema %d, this psts reads %d", dir, run.Schema, Schema)
+	}
+	f, err := os.Open(filepath.Join(dir, "steps.jsonl"))
+	if err != nil {
+		return run, nil, err
+	}
+	defer f.Close()
+	var steps []Step
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	for n := 1; sc.Scan(); n++ {
+		var s Step
+		if err := json.Unmarshal(sc.Bytes(), &s); err != nil {
+			return run, nil, fmt.Errorf("%s/steps.jsonl:%d: %w", dir, n, err)
+		}
+		steps = append(steps, s)
+	}
+	return run, steps, sc.Err()
+}
