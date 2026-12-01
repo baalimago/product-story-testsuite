@@ -110,6 +110,8 @@ func Run(ctx context.Context, baseURL string, v suite.Version, cfg Config, names
 // Seeded is a service seeded for benchmarking; Measure can run more than
 // once on it, to give a slow result a second chance.
 type Seeded struct {
+	// DB, when set, reads the database's usage, for its CPU per scenario.
+	DB       Usage
 	w        *world
 	v        suite.Version
 	cfg      Config
@@ -147,7 +149,7 @@ func (s *Seeded) Measure(ctx context.Context, names []string, usage Usage) ([]re
 		// Each scenario gets the same random sequence on every run, so runs
 		// in different languages see the same requests.
 		rng := rand.New(rand.NewPCG(seed, 0x5eed))
-		out = append(out, drive(ctx, s.w, sc, s.cfg, rng, usage, s.progress))
+		out = append(out, drive(ctx, s.w, sc, s.cfg, rng, usage, s.DB, s.progress))
 	}
 	return out, nil
 }
@@ -226,7 +228,7 @@ type op struct {
 // dropped and counted, rather than queued, so the arrival rate stays fixed.
 const maxInFlight = 512
 
-func drive(ctx context.Context, w *world, sc scenario, cfg Config, rng *rand.Rand, usage Usage, progress func(Progress)) results.Bench {
+func drive(ctx context.Context, w *world, sc scenario, cfg Config, rng *rand.Rand, usage, db Usage, progress func(Progress)) results.Bench {
 	res := results.Bench{Scenario: sc.name, Rate: cfg.Rate, Seconds: cfg.Duration.Seconds(), Statuses: map[string]int64{}}
 	interval := time.Second / time.Duration(max(cfg.Rate, 1))
 	total := cfg.Warmup + cfg.Duration
@@ -237,6 +239,7 @@ func drive(ctx context.Context, w *world, sc scenario, cfg Config, rng *rand.Ran
 		measuring atomic.Bool
 		wg        sync.WaitGroup
 		cpu0      time.Duration
+		dbCPU0    time.Duration
 	)
 	sem := make(chan struct{}, maxInFlight)
 	start := time.Now()
@@ -265,6 +268,9 @@ func drive(ctx context.Context, w *world, sc scenario, cfg Config, rng *rand.Ran
 			bad.Store(0)
 			if usage != nil {
 				cpu0, _ = usage()
+			}
+			if db != nil {
+				dbCPU0, _ = db()
 			}
 		}
 		if d := time.Until(intended); d > 0 {
@@ -325,6 +331,10 @@ func drive(ctx context.Context, w *world, sc scenario, cfg Config, rng *rand.Ran
 	if usage != nil {
 		cpu1, mem := usage()
 		res.CPUSeconds, res.MemBytes = (cpu1 - cpu0).Seconds(), mem
+	}
+	if db != nil {
+		dbCPU1, _ := db()
+		res.DBCPUSeconds = (dbCPU1 - dbCPU0).Seconds()
 	}
 	slices.Sort(lat)
 	if n := len(lat); n > 0 {

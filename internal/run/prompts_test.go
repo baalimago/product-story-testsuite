@@ -37,3 +37,15 @@ func TestPromptsRender(t *testing.T) {
 		t.Error("a template field rendered as <no value>")
 	}
 }
+
+func TestDatabaseOnlyWhenGiven(t *testing.T) {
+	p, err := LoadPrompts("../../prompts", "v3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	without, _ := p.Task(PromptData{Version: "1.0.0", First: true, Language: "Go"})
+	with, _ := p.Task(PromptData{Version: "1.0.0", First: true, Language: "Go", Database: true})
+	if strings.Contains(without, "DATABASE_URL") || !strings.Contains(with, "$DATABASE_URL") {
+		t.Fatalf("without:\n%s\nwith:\n%s", without, with)
+	}
+}

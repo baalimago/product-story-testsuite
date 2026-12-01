@@ -21,7 +21,9 @@ for version in -from .. -to:
     build    ./build.sh in a fresh language container (the language's
              dependency and compile caches last the whole run)
     start    ./start.sh with fixed limits, wait for GET /health
+             (with -db: a Postgres restored from the last version's data)
     test     hidden tests over HTTP; report to reports/<v>-r<round>.md
+             (with -db: killed and restarted halfway, durability checks)
     bench    once the tests pass (from 1.1.0): seed through the API, then
              load at a fixed rate (the mixed scenario; every scenario
              at checkpoints); too many timeouts, twice, fail the
@@ -73,6 +75,43 @@ each version is scored separately.
 The default range is the first spec up to the newest version that has tests
 (versions after it would be graded by nothing new). Every version, 1.0.0 to
 3.0.0, has tests.
+
+## The database (`-db`)
+
+With `-db` the service keeps its data in a Postgres that outlives it, so a
+change of schema means migrating real data and a rewrite has to bring the
+data along. It is meant for the story v2 specs; today's story runs without
+it by default.
+
+- **One server per round, from a snapshot.** Postgres 17, pinned by digest,
+  with its own limits (`-db-cpus`, `-db-memory`; 2 and 1g) and durability
+  settings off (`fsync`, `synchronous_commit`, `full_page_writes`) so a
+  slow host disk can't decide the speed gate. Every round of version N+1
+  starts from the data the last round of version N left, so a bad
+  migration spoils its own round and nothing after it. When a round ends
+  psts saves the data: `db/<v>-r<round>.tar.gz` to restore from and
+  `db/<v>-r<round>.sql` (`pg_dump`) to read. A round whose build failed
+  never started a database, and the next version starts from the data
+  before it.
+- **The service can't keep data anywhere else.** It reaches the database
+  as `db` on a network of their own (`$DATABASE_URL` and the `PG*`
+  variables). Its container is read-only, the workspace too, and `/tmp` is
+  an empty tmpfs.
+- **Durability checks**, run with the tests and reported like them: a
+  version's canary (a few animals, written through that version's API)
+  is written before the tests, the service is killed with SIGKILL halfway
+  through and started again, and the canary must still be there
+  (`durability/restart-keeps-data`). Another canary written at the end
+  of the last round must be readable through the next version's API
+  (`durability/upgrade-keeps-data`). Canaries live with the tests
+  (`suite.AddCanary`).
+- **Separation.** The agent never sees the graded database: each agent
+  turn gets a scratch copy restored from the last graded data, on its own
+  network, at the same `$DATABASE_URL`. `./build.sh` gets no database
+  (Rust's sqlx needs its offline mode, for example).
+- **Accounting.** The database's CPU and peak memory are recorded next to
+  the service's (`db_cpu_seconds` on test and bench steps and on every
+  benchmark scenario), so moving work into SQL is not free.
 
 ## Benchmarks
 

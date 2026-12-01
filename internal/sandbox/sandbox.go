@@ -131,6 +131,13 @@ type RunOpts struct {
 	CPUs      string // empty for no limit
 	Memory    string
 	Publish   bool // publish Port on a free loopback port
+	// Networks are more Docker networks to join, besides the default
+	// bridge, each with its alias ("" for none).
+	Networks map[string]string
+	// ReadOnly mounts the workspace read-only and makes the container's
+	// own filesystem read-only, with /tmp an empty tmpfs: only what the
+	// service writes elsewhere (its database) survives a restart.
+	ReadOnly bool
 }
 
 // Container is a started, detached container.
@@ -138,13 +145,24 @@ type Container struct {
 	ID      string
 	BaseURL string // set when published
 	Sampler *Sampler
+	publish bool
 }
 
 // Run starts a detached container and begins sampling its cgroup.
 func Run(ctx context.Context, o RunOpts) (*Container, error) {
-	args := []string{
-		"run", "-d", "--name", "psts-" + randHex(6),
-		"-v", o.Workspace + ":/workspace", "-w", "/workspace",
+	ws := o.Workspace + ":/workspace"
+	if o.ReadOnly {
+		ws += ":ro"
+	}
+	// With more networks the container is created, connected, then started,
+	// so it never runs without them.
+	verb := []string{"run", "-d"}
+	if len(o.Networks) > 0 {
+		verb = []string{"create"}
+	}
+	args := append(verb, "--name", "psts-"+randHex(6), "-v", ws, "-w", "/workspace")
+	if o.ReadOnly {
+		args = append(args, "--read-only", "--tmpfs", "/tmp:exec,mode=1777")
 	}
 	for host, path := range o.Mounts {
 		args = append(args, "-v", host+":"+path)
@@ -170,18 +188,53 @@ func Run(ctx context.Context, o RunOpts) (*Container, error) {
 	if err != nil {
 		return nil, fmt.Errorf("start container: %w\n%s", err, tail(out, 20))
 	}
-	c := &Container{ID: strings.TrimSpace(string(out))}
-	c.Sampler = Sample(c.ID, time.Second)
-	if o.Publish {
-		port, err := docker(ctx, "port", c.ID, Port+"/tcp")
-		host := strings.TrimSpace(strings.Split(string(port), "\n")[0])
-		if _, _, perr := net.SplitHostPort(host); err != nil || perr != nil {
-			c.Remove()
-			return nil, fmt.Errorf("find published port: %q", host)
+	c := &Container{ID: strings.TrimSpace(string(out)), publish: o.Publish}
+	if len(o.Networks) > 0 {
+		for name, alias := range o.Networks {
+			cargs := []string{"network", "connect"}
+			if alias != "" {
+				cargs = append(cargs, "--alias", alias)
+			}
+			if out, err := docker(ctx, append(cargs, name, c.ID)...); err != nil {
+				_, _ = docker(context.Background(), "rm", "-f", c.ID)
+				return nil, fmt.Errorf("connect container to %s: %w\n%s", name, err, tail(out, 5))
+			}
 		}
-		c.BaseURL = "http://" + host
+		if out, err := docker(ctx, "start", c.ID); err != nil {
+			_, _ = docker(context.Background(), "rm", "-f", c.ID)
+			return nil, fmt.Errorf("start container: %w\n%s", err, tail(out, 20))
+		}
+	}
+	c.Sampler = Sample(c.ID, time.Second)
+	if err := c.findPort(ctx); err != nil {
+		c.Remove()
+		return nil, err
 	}
 	return c, nil
+}
+
+func (c *Container) findPort(ctx context.Context) error {
+	if !c.publish {
+		return nil
+	}
+	port, err := docker(ctx, "port", c.ID, Port+"/tcp")
+	host := strings.TrimSpace(strings.Split(string(port), "\n")[0])
+	if _, _, perr := net.SplitHostPort(host); err != nil || perr != nil {
+		return fmt.Errorf("find published port: %q", host)
+	}
+	c.BaseURL = "http://" + host
+	return nil
+}
+
+// Restart kills the container without warning (SIGKILL) and starts it
+// again, as a crashed host would. A read-only container comes back with
+// nothing but its mounts. The published port may change.
+func (c *Container) Restart(ctx context.Context) error {
+	_, _ = docker(ctx, "kill", "-s", "KILL", c.ID)
+	if out, err := docker(ctx, "start", c.ID); err != nil {
+		return fmt.Errorf("restart container: %w\n%s", err, tail(out, 10))
+	}
+	return c.findPort(ctx)
 }
 
 // Wait blocks until the container exits and returns its exit code. When ctx
@@ -340,16 +393,26 @@ func (h Host) Build(ctx context.Context, img, dir string, limits Limits, timeout
 	return u, nil
 }
 
-// Start runs ./start.sh detached with limits and the port published.
-func (h Host) Start(ctx context.Context, img, dir string, limits Limits, env map[string]string) (*Container, error) {
+// Start runs ./start.sh detached with limits and the port published. With
+// a database the service joins its network and runs read-only (see
+// RunOpts.ReadOnly).
+func (h Host) Start(ctx context.Context, img, dir string, limits Limits, env map[string]string, db *Postgres) (*Container, error) {
 	e := map[string]string{"PORT": Port}
 	for k, v := range env {
 		e[k] = v
 	}
-	c, err := Run(ctx, RunOpts{
-		Image: img, Workspace: dir, Cmd: []string{"./start.sh"}, Env: h.env(e),
+	o := RunOpts{
+		Image: img, Workspace: dir, Cmd: []string{"./start.sh"},
 		CPUs: limits.CPUs, Memory: limits.Memory, Publish: true,
-	})
+	}
+	if db != nil {
+		for k, v := range db.Env() {
+			e[k] = v
+		}
+		o.Networks, o.ReadOnly = map[string]string{db.Network: ""}, true
+	}
+	o.Env = h.env(e)
+	c, err := Run(ctx, o)
 	if err == nil {
 		h.watch(c)
 	}

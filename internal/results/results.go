@@ -55,6 +55,9 @@ type Step struct {
 	CPUSeconds    float64 `json:"cpu_seconds"`
 	PeakMemBytes  int64   `json:"peak_mem_bytes"`
 	MemGiBSeconds float64 `json:"mem_gib_seconds"`
+	// The database's share, for test and bench phases of runs with one.
+	DBCPUSeconds   float64 `json:"db_cpu_seconds,omitempty"`
+	DBPeakMemBytes int64   `json:"db_peak_mem_bytes,omitempty"`
 
 	// After an agent phase: the workspace as committed (tracked files).
 	WorkspaceFiles int64 `json:"workspace_files,omitempty"`
@@ -117,6 +120,9 @@ type Run struct {
 	BenchTimeoutSeconds float64 `json:"bench_timeout_seconds,omitempty"`
 	BenchMaxTimeoutPct  float64 `json:"bench_max_timeout_pct,omitempty"`
 	BenchFull           bool    `json:"bench_full,omitempty"` // every scenario at every version
+	// Database is the Postgres image the service kept its data in; empty
+	// when it ran without one.
+	Database string `json:"database,omitempty"`
 	// Series is shared by runs started together with psts grade -runs N;
 	// Repeat is the run's place in it, from 1.
 	Series string `json:"series,omitempty"`
@@ -178,22 +184,23 @@ type Version struct {
 // rate for a fixed time, after a warm-up. Latency counts from when a
 // request was due, so a service that falls behind shows it.
 type Bench struct {
-	Scenario   string           `json:"scenario"`
-	Rate       int              `json:"rate"`    // requests per second asked for
-	Seconds    float64          `json:"seconds"` // measured window
-	Requests   int64            `json:"requests"`
-	Errors     int64            `json:"errors"`  // transport errors, timeouts and unexpected statuses
-	Dropped    int64            `json:"dropped"` // not sent: too many requests already in flight
-	RPS        float64          `json:"rps"`     // successful responses per second
-	P50Ms      float64          `json:"p50_ms"`
-	P90Ms      float64          `json:"p90_ms"`
-	P99Ms      float64          `json:"p99_ms"`
-	MaxMs      float64          `json:"max_ms"`
-	MeanMs     float64          `json:"mean_ms"`
-	CPUSeconds float64          `json:"cpu_seconds"` // the service's CPU time during the measured window
-	MemBytes   int64            `json:"mem_bytes"`   // the service's memory in use at the end
-	Statuses   map[string]int64 `json:"statuses,omitempty"`
-	Retried    bool             `json:"retried,omitempty"` // over the gate once; this is the second try
+	Scenario     string           `json:"scenario"`
+	Rate         int              `json:"rate"`    // requests per second asked for
+	Seconds      float64          `json:"seconds"` // measured window
+	Requests     int64            `json:"requests"`
+	Errors       int64            `json:"errors"`  // transport errors, timeouts and unexpected statuses
+	Dropped      int64            `json:"dropped"` // not sent: too many requests already in flight
+	RPS          float64          `json:"rps"`     // successful responses per second
+	P50Ms        float64          `json:"p50_ms"`
+	P90Ms        float64          `json:"p90_ms"`
+	P99Ms        float64          `json:"p99_ms"`
+	MaxMs        float64          `json:"max_ms"`
+	MeanMs       float64          `json:"mean_ms"`
+	CPUSeconds   float64          `json:"cpu_seconds"`              // the service's CPU time during the measured window
+	MemBytes     int64            `json:"mem_bytes"`                // the service's memory in use at the end
+	DBCPUSeconds float64          `json:"db_cpu_seconds,omitempty"` // the database's CPU time in the window
+	Statuses     map[string]int64 `json:"statuses,omitempty"`
+	Retried      bool             `json:"retried,omitempty"` // over the gate once; this is the second try
 }
 
 // Load reads run.json and steps.jsonl from a results directory.

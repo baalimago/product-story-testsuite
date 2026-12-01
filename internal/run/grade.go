@@ -27,6 +27,11 @@ type gradeResult struct {
 	Setup   string // failed setup step, or ""
 	Slow    string // why the benchmark gate failed after the tests passed, or ""
 	Usage   sandbox.Usage
+
+	// With a database: the snapshot of its data after the round, and the
+	// canary records written last, for the next version to check.
+	Snapshot string
+	Kept     []suite.Record
 }
 
 func (g gradeResult) testsPassed() bool { return g.Setup == "" && g.Summary.Failed == 0 }
@@ -90,18 +95,40 @@ func (r *runner) grade(ctx context.Context, it *status.Item, v suite.Version, ro
 
 	start = time.Now()
 	phase = it.Begin(results.PhaseStart, nil)
+	// The database starts from the last graded version's data, so a bad
+	// round can't spoil the rounds after it. Its data is saved when the
+	// round ends (deferred first, so it runs after the service is gone).
+	var db *sandbox.Postgres
+	if r.cfg.DB {
+		if db, err = sandbox.StartPostgres(ctx, r.svcNet, r.snapshot, r.cfg.Database); err != nil {
+			phase.Done(false, "database: "+firstLine(err.Error()))
+			return res, err
+		}
+		name := fmt.Sprintf("%s-r%d", v, round)
+		defer func() {
+			if ctx.Err() == nil {
+				path, err := db.Snapshot(context.WithoutCancel(ctx), filepath.Join(r.cfg.Out, "db"), name)
+				if err != nil {
+					r.board.Feed("psts  database snapshot failed: " + firstLine(err.Error()))
+				}
+				res.Snapshot = path
+			}
+			db.Remove()
+		}()
+	}
 	r.watch(nil, "service")
-	svc, err := r.host.Start(ctx, r.langImage, dir, r.cfg.Service, map[string]string{"SPEC_VERSION": v.String()})
+	svc, err := r.host.Start(ctx, r.langImage, dir, r.cfg.Service, map[string]string{"SPEC_VERSION": v.String()}, db)
 	if err != nil {
 		phase.Done(false, firstLine(err.Error()))
 		return res, err
 	}
 	var test, benched results.Step
-	var atTestEnd sandbox.Usage
+	var atTestEnd, dbAtTestEnd sandbox.Usage
 	defer func() {
 		// The test row holds the service's totals over start and tests; the
 		// bench row what the benchmark added on top.
 		u := svc.Remove()
+		dbEnd := db.Usage()
 		r.watch(nil, "")
 		res.Usage = u
 		if test.Phase == "" {
@@ -109,12 +136,15 @@ func (r *runner) grade(ctx context.Context, it *status.Item, v suite.Version, ro
 		}
 		if benched.Phase == "" {
 			setUsage(&test, u)
+			setDBUsage(&test, dbEnd)
 			r.step(test)
 			return
 		}
 		setUsage(&test, atTestEnd)
+		setDBUsage(&test, dbAtTestEnd)
 		r.step(test)
 		setUsage(&benched, sandbox.Usage{CPU: u.CPU - atTestEnd.CPU, PeakMem: u.PeakMem, MemTime: u.MemTime - atTestEnd.MemTime})
+		setDBUsage(&benched, sandbox.Usage{CPU: dbEnd.CPU - dbAtTestEnd.CPU, PeakMem: dbEnd.PeakMem})
 		r.step(benched)
 	}()
 	if err := waitHealthy(ctx, svc.BaseURL, r.cfg.Wait); err != nil {
@@ -134,19 +164,37 @@ func (r *runner) grade(ctx context.Context, it *status.Item, v suite.Version, ro
 	phase.Done(true, "healthy")
 
 	start = time.Now()
+	specPath := filepath.Join(r.root.Specs, v.String(), "openapi.yaml")
+	env, err := suite.NewEnv(svc.BaseURL, specPath, v)
+	if err != nil {
+		it.Begin(results.PhaseTest, nil).Done(false, firstLine(err.Error()))
+		return res, err
+	}
+	seq := []planned{}
+	for _, tc := range tests {
+		seq = append(seq, planned{Test: tc})
+	}
+	if db != nil {
+		if seq, err = r.durability(ctx, seq, v, svc, &env, specPath, &res); err != nil {
+			it.Begin(results.PhaseTest, nil).Done(false, firstLine(err.Error()))
+			return res, err
+		}
+	}
 	var ran, passed atomic.Int64
 	phase = it.Begin(results.PhaseTest, func() string {
 		n, p := ran.Load(), passed.Load()
-		return fmt.Sprintf("%d/%d run · %d passing · %d failing", n, len(tests), p, n-p)
+		return fmt.Sprintf("%d/%d run · %d passing · %d failing", n, len(seq), p, n-p)
 	})
-	env, err := suite.NewEnv(svc.BaseURL, filepath.Join(r.root.Specs, v.String(), "openapi.yaml"), v)
-	if err != nil {
-		phase.Done(false, firstLine(err.Error()))
-		return res, err
-	}
-	all := make([]suite.Result, 0, len(tests))
+	all := make([]suite.Result, 0, len(seq))
 	crashTest := ""
-	for _, tc := range tests {
+	for _, p := range seq {
+		if p.before != nil {
+			if err := p.before(); err != nil {
+				phase.Done(false, firstLine(err.Error()))
+				return res, err
+			}
+		}
+		tc := p.Test
 		rs := suite.Run(env, []suite.Test{tc})
 		all = append(all, rs...)
 		ran.Add(1)
@@ -189,11 +237,11 @@ func (r *runner) grade(ctx context.Context, it *status.Item, v suite.Version, ro
 	// under load fails the version and gets a fix round. The last round is
 	// benchmarked even when tests fail, for the numbers.
 	if r.benchAt(v) && (res.testsPassed() || round == r.cfg.Rounds) && svc.Running() {
-		atTestEnd = svc.Sampler.Usage()
+		atTestEnd, dbAtTestEnd = svc.Sampler.Usage(), db.Usage()
 		benched = r.newStep(v, round, results.PhaseBench, time.Now())
 		var err error
 		var phase *status.Phase
-		benched.Bench, phase, err = r.bench(ctx, it, v, svc)
+		benched.Bench, phase, err = r.bench(ctx, it, v, svc, db)
 		benched.Seconds = time.Since(benched.Started).Seconds()
 		if err != nil && ctx.Err() != nil {
 			return res, ctx.Err()
@@ -299,7 +347,7 @@ func (r *runner) fullBench(v suite.Version) bool {
 
 // bench runs the benchmarks against the started service. The caller ends
 // the returned phase, once it knows whether the service was fast enough.
-func (r *runner) bench(ctx context.Context, it *status.Item, v suite.Version, svc *sandbox.Container) ([]results.Bench, *status.Phase, error) {
+func (r *runner) bench(ctx context.Context, it *status.Item, v suite.Version, svc *sandbox.Container, db *sandbox.Postgres) ([]results.Bench, *status.Phase, error) {
 	var mu sync.Mutex
 	var last bench.Progress
 	phase := it.Begin(results.PhaseBench, func() string {
@@ -328,6 +376,12 @@ func (r *runner) bench(ctx context.Context, it *status.Item, v suite.Version, sv
 		mu.Unlock()
 	})
 	var rows []results.Bench
+	if err == nil && seeded != nil && db != nil {
+		seeded.DB = func() (time.Duration, int64) {
+			u := db.Usage()
+			return u.CPU, u.Mem
+		}
+	}
 	if err == nil {
 		rows, err = seeded.Measure(ctx, plan, usage)
 	}
@@ -415,4 +469,85 @@ func plural(n int) string {
 		return ""
 	}
 	return "s"
+}
+
+// planned is a test in the order it runs; before, when set, runs first
+// (the restart in the durability checks). Its error is a harness fault.
+type planned struct {
+	suite.Test
+	before func() error
+}
+
+// durability adds the checks a service with a database must pass to seq:
+// data written before the upgrade (the last version's canary records) is
+// still there; data written before a SIGKILL halfway through the tests is
+// there after the restart; and records written at the end are kept in res
+// for the next version. *env follows the service to its new port.
+func (r *runner) durability(ctx context.Context, seq []planned, v suite.Version, svc *sandbox.Container, env **suite.Env, specPath string, res *gradeResult) ([]planned, error) {
+	c, err := suite.CanaryAt(v)
+	if err != nil {
+		return seq, err
+	}
+	var restartErr error
+	var before []suite.Record
+	restart := func() error {
+		r.board.Feed("psts  killing the service (SIGKILL) and starting it again")
+		if err := svc.Restart(ctx); err != nil {
+			restartErr = err
+			return ctx.Err()
+		}
+		if err := waitHealthy(ctx, svc.BaseURL, r.cfg.Wait); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			restartErr = fmt.Errorf("no 200 from GET /health within %s of the restart", r.cfg.Wait)
+			return nil
+		}
+		e, err := suite.NewEnv(svc.BaseURL, specPath, v)
+		if err != nil {
+			return err
+		}
+		*env = e
+		return nil
+	}
+	// One rule for every check, so failures that share a cause also share
+	// the explanation in the report.
+	const rule = "The service is graded with a Postgres database at $DATABASE_URL. Its workspace is read-only to it and /tmp starts empty, so its data belongs in the database. Whatever the service acknowledged must survive it being killed at any moment (SIGKILL) and started again, and an upgrade to the next version."
+	var out []planned
+	if len(r.kept) > 0 {
+		kept := r.kept
+		out = append(out, planned{Test: suite.Test{
+			ID: "durability/upgrade-keeps-data", Since: v.String(),
+			Title: "Data written through the previous version's API is still there after the upgrade",
+			Rule:  rule,
+			Run:   func(t *suite.T) { c.Check(t, kept) },
+		}})
+	}
+	out = append(out, planned{Test: suite.Test{
+		ID: "durability/write-before-restart", Since: v.String(),
+		Title: "Records can be written before the service is restarted",
+		Rule:  rule,
+		Run:   func(t *suite.T) { before = c.Write(t) },
+	}})
+	half := len(seq) / 2
+	out = append(out, seq[:half]...)
+	out = append(out, planned{before: restart, Test: suite.Test{
+		ID: "durability/restart-keeps-data", Since: v.String(),
+		Title: "Data written before the service was killed (SIGKILL) and started again is still there",
+		Rule:  rule,
+		Run: func(t *suite.T) {
+			if restartErr != nil {
+				t.Fatalf(nil, "the service answers again after it was killed and started again", "GET /health answers 200", restartErr.Error())
+			}
+			c.Check(t, before)
+		},
+	}})
+	out = append(out, seq[half:]...)
+	out = append(out, planned{Test: suite.Test{
+		ID: "durability/write-before-upgrade", Since: v.String(),
+		Title: "Records can be written for the next version to read back",
+		Rule:  rule,
+		Run:   func(t *suite.T) { res.Kept = c.Write(t) },
+	}})
+	return out, nil
 }

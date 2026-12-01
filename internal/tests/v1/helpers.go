@@ -244,3 +244,23 @@ func getRoom(t *suite.T, id any) (*suite.Resp, obj) {
 func placeIn(t *suite.T, dogID any, c obj) obj {
 	return checkIn(t, dogID, obj{"cage_id": c["id"]})
 }
+
+func init() {
+	suite.AddCanary(suite.Canary{
+		Since: "1.0.0", Until: "2.0.0",
+		Write: func(t *suite.T) []suite.Record {
+			var out []suite.Record
+			for i := 0; i < 3; i++ {
+				d := createDog(t, obj{"name": uniq("Keeper")})
+				out = append(out, suite.Record{ID: fmt.Sprint(d["id"]), Name: fmt.Sprint(d["name"]), Species: "dog"})
+			}
+			return out
+		},
+		Check: func(t *suite.T, rs []suite.Record) {
+			for _, rec := range rs {
+				r, d := getDog(t, rec.ID)
+				t.Equal(r, "a dog written earlier keeps its name", rec.Name, d["name"])
+			}
+		},
+	})
+}

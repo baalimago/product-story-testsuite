@@ -24,6 +24,15 @@ Build it to last.
 - Both run in a fresh container of the same base image, with only this
   workspace mounted at `/workspace`. Anything the service needs beyond the
   base image must be installed by those scripts or live in the workspace.
+{{- if .Database}}
+- The service keeps its data in PostgreSQL 17 at `$DATABASE_URL` (also in
+  the usual `PG*` variables). The database outlives the service: it holds
+  the data of every earlier version, and the service may be killed and
+  started again at any moment. The workspace is read-only to the service
+  and `/tmp` starts empty.
+- `$DATABASE_URL` in this container is a scratch copy of the graded data,
+  yours to change. `./build.sh` runs without a database.
+{{- end}}
 
 A test suite you cannot see grades the service against the spec. Once the
 tests pass, the service is also load tested with realistic data volumes on

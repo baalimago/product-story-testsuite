@@ -25,6 +25,7 @@ type PromptData struct {
 	First           bool
 	Language        string
 	Round, Rounds   int
+	Database        bool // the service keeps its data in the provided Postgres
 }
 
 // LoadPrompts reads prompts/<version>; an empty version picks the highest.

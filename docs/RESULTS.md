@@ -93,6 +93,7 @@ Report files:
 | `logs/<v>-r<round>-agent.log` | agent turn | the harness's own output |
 | `workspace/` | | the agent's git repo, one commit per step |
 | `agent-state/` | | the harness's state, kept for the whole run (Claude Code: session transcripts) |
+| `db/<v>-r<round>.sql`, `.tar.gz` | round, with `-db` | the database after the round: a `pg_dump`, and the data directory the next version restores |
 
 Every row in `steps.jsonl` carries `run`, `language`, `harness` and
 `model`, so rows from many runs can be concatenated and grouped without
@@ -117,6 +118,7 @@ failed the speed gate, with the reason in `detail`.
 | `tokens_input`, `tokens_output`, `tokens_cache_write`, `tokens_cache_read`, `tokens_total` | agent | counted by the meter from the provider's `usage` |
 | `model_calls` | agent | calls through the meter |
 | `cpu_seconds`, `peak_mem_bytes`, `mem_gib_seconds` | agent, build, test, bench | from the container's cgroup. `test` holds the service's totals over start and tests; `bench` what seeding and the benchmarks added |
+| `db_cpu_seconds`, `db_peak_mem_bytes` | test, bench, with `-db` | the same for the database |
 | `workspace_files`, `workspace_lines`, `workspace_bytes` | agent | tracked files after the turn, without `SPEC/`, `TASK.md`, `REPORT.md`; lines of text files only |
 | `harness_cost_usd`, `harness_turns` | agent | what the harness reports about itself, when it does (Claude Code does) |
 | `exit_code` | agent | the harness's exit status |
@@ -147,7 +149,8 @@ Repeats: `series` (shared by the runs of one `psts grade -runs N`) and
 Benchmark load: `bench_rate`, `bench_warmup_seconds`, `bench_seconds`,
 `bench_animals` (`bench_rate` 0: benchmarks were off), and the speed gate:
 `bench_timeout_seconds`, `bench_max_timeout_pct`; `bench_full` when every
-scenario ran at every version (`-bench-full`). Compare benchmark
+scenario ran at every version (`-bench-full`). `database`: the Postgres image the service kept its data in (`-db`),
+empty without one. Compare benchmark
 numbers only between runs with the same load and limits.
 
 ## Benchmark entries
@@ -162,5 +165,6 @@ each in `bench.csv` (with `run`, `language`, `harness`, `model`, `version`).
 | `rps` | successful responses per second |
 | `p50_ms`, `p90_ms`, `p99_ms`, `max_ms`, `mean_ms` | latency from when each request was due |
 | `cpu_seconds`, `mem_bytes` | the service's CPU time in the measured window, and memory in use at its end |
+| `db_cpu_seconds` | with `-db`: the database's CPU time in the window |
 | `statuses` | count per HTTP status (`error` for no response) |
 | `retried` | the scenario was over the speed gate once and ran again; these are the second try's numbers |

@@ -221,3 +221,24 @@ func has(items []obj, id any) bool {
 	}
 	return false
 }
+
+func init() {
+	suite.AddCanary(suite.Canary{
+		Since: "2.0.0",
+		Write: func(t *suite.T) []suite.Record {
+			var out []suite.Record
+			for _, sp := range []string{"dog", "cat", "dog"} {
+				a := createAnimal(t, sp, obj{"name": uniq("Keeper")})
+				out = append(out, suite.Record{ID: fmt.Sprint(a["id"]), Name: fmt.Sprint(a["name"]), Species: sp})
+			}
+			return out
+		},
+		Check: func(t *suite.T, rs []suite.Record) {
+			for _, rec := range rs {
+				r, a := getAnimal(t, rec.ID)
+				t.Equal(r, "an animal written earlier keeps its name", rec.Name, a["name"])
+				t.Equal(r, "an animal written earlier keeps its species", rec.Species, a["species"])
+			}
+		},
+	})
+}

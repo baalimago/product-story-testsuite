@@ -102,6 +102,9 @@ func Sample(id string, interval time.Duration) *Sampler {
 		defer close(s.done)
 		var cg *cgroup
 		last := time.Now()
+		// A restarted container starts its CPU counter again; base keeps
+		// what it used before.
+		var base, prev time.Duration
 		tick := time.NewTicker(interval)
 		defer tick.Stop()
 		for {
@@ -116,6 +119,11 @@ func Sample(id string, interval time.Duration) *Sampler {
 			}
 			if cg != nil {
 				if cpu, mem, peak, ok := cg.read(); ok {
+					if cpu < prev {
+						base += prev
+					}
+					prev = cpu
+					cpu += base
 					now := time.Now()
 					s.mu.Lock()
 					u := &s.usage

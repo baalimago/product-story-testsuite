@@ -21,12 +21,15 @@ They are Go `text/template`s. Available fields:
 | `{{.First}}` | true for the first version |
 | `{{.Language}}` | `Go 1.27`: the `psts.language` label of the language image, else the folder name |
 | `{{.Round}}`, `{{.Rounds}}` | feedback round, and how many are allowed |
+| `{{.Database}}` | true when the service gets a Postgres (`psts grade -db`) |
 
 ## Versions
 
 - `v1`: the task and fix prompts of the first runs.
 - `v2`: the task says the service is load tested once the tests pass, and
   the fix prompt covers a failed speed gate as well as failed tests.
-- `v3`: adds "Build it to last." to the task, and nothing more: how to
+- `v3`: adds "Build it to last." to the task, and with `-db` the facts of
+  the provided database (where it is, that it outlives the service, that
+  the service runs read-only and may be killed). Nothing more: how to
   build for the long term is left to the agent and what it knows of the
   language and its ecosystem.

@@ -7,6 +7,8 @@ package run
 
 import (
 	"context"
+	crand "crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,6 +61,10 @@ type Config struct {
 	AgentTimeout time.Duration
 	Service      sandbox.Limits
 	Build        sandbox.Limits
+	// DB gives the service a Postgres that keeps its data from version to
+	// version (see docs/HARNESS.md), with these limits.
+	DB           bool
+	Database     sandbox.Limits
 	Bench        bench.Config // Rate 0 turns benchmarks off
 	BenchFull    bool         // every scenario at every version, not only at checkpoints
 	BuildTimeout time.Duration
@@ -118,6 +124,13 @@ type runner struct {
 
 	story []suite.Version // the versions this run goes through
 
+	// With a database: the networks the service and the agent reach theirs
+	// on, the snapshot of the last graded version's data and the canary
+	// records written into it.
+	svcNet, agentNet string
+	snapshot         string
+	kept             []suite.Record
+
 	stepsFile *os.File
 	steps     []results.Step
 	rec       results.Run
@@ -143,6 +156,7 @@ func Run(ctx context.Context, cfg Config, board *status.Board) error {
 	defer r.meter.Close()
 	defer r.stepsFile.Close()
 	defer r.dropCaches()
+	defer r.dropNetworks()
 
 	err = r.versions(ctx, vs)
 	if cause := context.Cause(ctx); errors.Is(cause, ErrBudget) {
@@ -192,6 +206,11 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 		return fail(images, err)
 	}
 	r.langImage, r.agentImage = r.lang.Image, r.harness.Image(r.lang.Name)
+	if r.cfg.DB {
+		if err := sandbox.Pull(ctx, sandbox.PostgresImage); err != nil {
+			return fail(images, err)
+		}
+	}
 	if r.langName = sandbox.Label(ctx, r.langImage, "psts.language"); r.langName == "" {
 		r.langName = r.lang.Name
 	}
@@ -205,7 +224,7 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 		ServiceCPUs: r.cfg.Service.CPUs, ServiceMemory: r.cfg.Service.Memory,
 		BenchRate: r.cfg.Bench.Rate, BenchWarmupSeconds: r.cfg.Bench.Warmup.Seconds(),
 		BenchSeconds: r.cfg.Bench.Duration.Seconds(), BenchAnimals: r.cfg.Bench.Animals,
-		BenchTimeoutSeconds: r.cfg.Bench.Timeout.Seconds(), BenchMaxTimeoutPct: r.cfg.Bench.MaxTimeoutPct, BenchFull: r.cfg.BenchFull,
+		BenchTimeoutSeconds: r.cfg.Bench.Timeout.Seconds(), BenchMaxTimeoutPct: r.cfg.Bench.MaxTimeoutPct, BenchFull: r.cfg.BenchFull, Database: r.database(),
 		Series: r.cfg.Series, Repeat: r.cfg.Repeat, Session: r.cfg.Session,
 		Started: time.Now().UTC(),
 		Images: map[string]string{
@@ -254,11 +273,35 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 	if r.host.Caches, err = sandbox.CacheDirs(ctx, r.langImage, r.cacheDir()); err != nil {
 		return err
 	}
+	if r.cfg.DB {
+		id := randID()
+		r.svcNet, r.agentNet = "psts-"+id+"-service", "psts-"+id+"-agent"
+		for _, n := range []string{r.svcNet, r.agentNet} {
+			if err := sandbox.Network(ctx, n); err != nil {
+				return err
+			}
+		}
+	}
 	r.ws, err = newWorkspace(ctx, filepath.Join(r.cfg.Out, "workspace"))
 	return err
 }
 
+func (r *runner) database() string {
+	if !r.cfg.DB {
+		return ""
+	}
+	return sandbox.PostgresImage
+}
+
 func (r *runner) cacheDir() string { return filepath.Join(r.cfg.Out, ".cache") }
+
+func (r *runner) dropNetworks() {
+	for _, n := range []string{r.svcNet, r.agentNet} {
+		if n != "" {
+			sandbox.RemoveNetwork(n)
+		}
+	}
+}
 
 // dropCaches removes the build caches: they can be large, and nothing reads
 // them after the run.
@@ -363,7 +406,7 @@ func (r *runner) version(ctx context.Context, it *status.Item, v suite.Version, 
 	r.board.Feed("psts  spec " + v.String() + " → SPEC/, TASK.md")
 	data := PromptData{
 		Version: v.String(), PreviousVersion: prev, First: prev == "",
-		Language: r.langName, Rounds: r.cfg.Rounds,
+		Language: r.langName, Rounds: r.cfg.Rounds, Database: r.cfg.DB,
 	}
 	task, err := r.prompts.Task(data)
 	if err != nil {
@@ -404,6 +447,11 @@ func (r *runner) version(ctx context.Context, it *status.Item, v suite.Version, 
 			_ = os.WriteFile(filepath.Join(r.cfg.Out, "reports", name+".json"), b, 0o644)
 		}
 		if g.passed() || round == r.cfg.Rounds {
+			// The next version starts from this round's data. A round that
+			// never started a database leaves the previous data in place.
+			if g.Snapshot != "" {
+				r.snapshot, r.kept = g.Snapshot, g.Kept
+			}
 			return summary(), nil
 		}
 		why := fmt.Sprintf("%d/%d", g.Summary.Passed, g.Summary.Total)
@@ -450,8 +498,24 @@ func (r *runner) agent(ctx context.Context, it *status.Item, v suite.Version, ro
 	if r.harness.StateDir != "" {
 		mounts[r.stateDir()] = r.harness.StateDir
 	}
+	// With a database the agent gets its own, restored from the last graded
+	// version's data, so its migrations meet real data. It never sees the
+	// graded one.
+	var networks map[string]string
+	if r.cfg.DB {
+		scratch, err := sandbox.StartPostgres(ctx, r.agentNet, r.snapshot, r.cfg.Database)
+		if err != nil {
+			phase.Done(false, "scratch database: "+firstLine(err.Error()))
+			return err
+		}
+		defer scratch.Remove()
+		for k, val := range scratch.Env() {
+			env[k] = val
+		}
+		networks = map[string]string{r.agentNet: ""}
+	}
 	c, err := sandbox.Run(ctx, sandbox.RunOpts{
-		Image: r.agentImage, Workspace: r.ws.dir, Mounts: mounts,
+		Image: r.agentImage, Workspace: r.ws.dir, Mounts: mounts, Networks: networks,
 		Cmd: r.harness.Argv(prompt, r.cfg.Model, r.resume(v, round)),
 		Env: env, CPUs: r.cfg.Agent.CPUs, Memory: r.cfg.Agent.Memory,
 	})
@@ -814,4 +878,14 @@ func sub(a, b meter.Tokens) meter.Tokens {
 
 func setUsage(s *results.Step, u sandbox.Usage) {
 	s.CPUSeconds, s.PeakMemBytes, s.MemGiBSeconds = u.CPU.Seconds(), u.PeakMem, u.MemTime
+}
+
+func setDBUsage(s *results.Step, u sandbox.Usage) {
+	s.DBCPUSeconds, s.DBPeakMemBytes = u.CPU.Seconds(), u.PeakMem
+}
+
+func randID() string {
+	b := make([]byte, 4)
+	_, _ = crand.Read(b)
+	return hex.EncodeToString(b)
 }
