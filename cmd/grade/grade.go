@@ -47,7 +47,7 @@ func Command() *command {
 	fs.DurationVar(&c.cfg.AgentTimeout, "agent-timeout", time.Hour, "limit for one agent turn")
 	fs.StringVar(&c.cfg.Service.CPUs, "cpus", "2", "CPU limit for the graded service")
 	fs.StringVar(&c.cfg.Service.Memory, "memory", "1g", "memory limit for the graded service")
-	fs.BoolVar(&c.cfg.DB, "db", false, "give the service a Postgres database that keeps its data from version to version")
+	fs.BoolVar(&c.cfg.DB, "db", true, "give the service a Postgres database that keeps its data from version to version (-db=false to turn off)")
 	fs.StringVar(&c.cfg.Database.CPUs, "db-cpus", "2", "CPU limit for the database (with -db)")
 	fs.StringVar(&c.cfg.Database.Memory, "db-memory", "1g", "memory limit for the database (with -db)")
 	fs.StringVar(&c.cfg.Build.CPUs, "build-cpus", "4", "CPU limit for ./build.sh")
@@ -121,7 +121,8 @@ harness and model and shows the average and spread.
 	                version to version: each round starts from the last
 	                version's data, the service is killed once mid-test and
 	                must keep what it acknowledged, and runs read-only. The
-	                agent gets a scratch copy; ./build.sh gets none
+	                agent gets a scratch copy; ./build.sh gets none.
+	                On by default; -db=false runs without one
 	-db-cpus, -db-memory   database limits (default 2, 1g)
 	-bench-rate     benchmark requests per second; 0 = no benchmarks (default 200)
 	-bench-warmup, -bench-duration   per scenario (default 3s, 10s)

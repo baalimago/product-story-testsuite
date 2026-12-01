@@ -80,8 +80,8 @@ The default range is the first spec up to the newest version that has tests
 
 With `-db` the service keeps its data in a Postgres that outlives it, so a
 change of schema means migrating real data and a rewrite has to bring the
-data along. It is meant for the story v2 specs; today's story runs without
-it by default.
+data along. It is on by default, since the story's upgrade checks read
+back the data of earlier versions; `-db=false` runs without it.
 
 - **One server per round, from a snapshot.** Postgres 17, pinned by digest,
   with its own limits (`-db-cpus`, `-db-memory`; 2 and 1g) and durability
