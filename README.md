@@ -11,6 +11,7 @@ resources (CPU time, memory-time, disk).
 
 - [`docs/ROADMAP.md`](docs/ROADMAP.md): the 10 versions and the benchmark checkpoints
 - [`docs/HARNESS.md`](docs/HARNESS.md): `psts grade <language> <harness>`, the run that takes an agent through the story
+- [`languages/`](languages/README.md): the environments a run can use (Go, TypeScript, Rust, Java)
 - [`docs/RESULTS.md`](docs/RESULTS.md): what a run records, and `psts report` for charts and CSV
 - [`docs/TESTS.md`](docs/TESTS.md): the hidden test suite (Go) and its failure report
 - [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md): how specs are laid out and what an implementation must honour
