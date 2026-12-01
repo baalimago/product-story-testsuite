@@ -106,8 +106,17 @@ Results go to `results/<language>-<harness>-<time>/` (`-out`):
 | `model-calls.jsonl` | one line per model call: path, status, tokens, time. No content. |
 | `reports/<v>-r<round>.md`, `.json` | every test report the agent got, and the full summary |
 | `logs/<v>-r<round>-agent.log` | the harness's output |
-| `workspace/` | the agent's git repo, one commit per step |
+| `workspace/` | the agent's git repo, one commit per step and a tag per version (the code as it stood when that version was done) |
 | `agent-state/` | the harness's own state over the run: for Claude Code, the session transcripts and settings |
+
+To read the code a run produced:
+
+```
+cd results/<run>/workspace
+git log --oneline              # every step: spec, agent turn, report, fix
+git checkout 1.1.1             # the code at the end of a version
+git diff 1.0.0 1.1.0 --stat    # what a spec update cost in code
+```
 
 ## Prompts
 

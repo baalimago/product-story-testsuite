@@ -299,7 +299,12 @@ func (r *runner) versions(ctx context.Context, vs []suite.Version) error {
 func (r *runner) version(ctx context.Context, it *status.Item, v suite.Version, prev string) (vr results.Version, err error) {
 	first := len(r.steps)
 	summary := func() results.Version { return summarise(v.String(), r.steps[first:]) }
-	defer func() { it.Finish(vr.Passed && err == nil, versionLine(vr, err)) }()
+	defer func() {
+		// Tag the agent's last commit for the version, so the code can be
+		// checked out or diffed by version: git diff 1.0.0 1.1.0.
+		_ = r.ws.git(context.WithoutCancel(ctx), "tag", "-f", v.String())
+		it.Finish(vr.Passed && err == nil, versionLine(vr, err))
+	}()
 	r.board.Feed("psts  spec " + v.String() + " → SPEC/, TASK.md")
 	data := PromptData{
 		Version: v.String(), PreviousVersion: prev, First: prev == "",
