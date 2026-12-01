@@ -141,7 +141,7 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 		}
 	}
 
-	r.status.Phase("images", nil)
+	r.status.Phase("docker images", nil)
 	if err := r.lang.BuildImage(ctx); err != nil {
 		r.status.Done(false, "")
 		return err
@@ -167,7 +167,7 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 			r.agentImage: sandbox.ImageID(ctx, r.agentImage),
 		},
 	}
-	r.status.Done(true, r.agentImage+"  "+r.rec.HarnessVersion)
+	r.status.Done(true, "built "+r.langImage+" and "+r.agentImage+" ("+r.rec.HarnessVersion+")")
 
 	gw, err := sandbox.Gateway(ctx)
 	if err != nil {
