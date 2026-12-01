@@ -30,14 +30,14 @@ type Env struct {
 	// Header is sent with every request (a login token, say); a test's own
 	// headers win.
 	Header map[string]string
-	Spec    *openapi3.T
+	Spec   *openapi3.T
 	// Prefix is put before every path: where an older API is mounted.
-	Prefix string
-	router routers.Router
-	http   *http.Client
-	specDir string // holds <version>/openapi.yaml
-	parent *Env      // the service's own API, when this is a mount
-	mounts *sync.Map // prefix+version -> *Env, shared by an Env and its mounts
+	Prefix  string
+	router  routers.Router
+	http    *http.Client
+	specDir string    // holds <version>/openapi.yaml
+	parent  *Env      // the service's own API, when this is a mount
+	mounts  *sync.Map // prefix+version -> *Env, shared by an Env and its mounts
 }
 
 // Mounted is the API of version as, served by the same service under

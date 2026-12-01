@@ -158,7 +158,7 @@ the same load. `-bench-rate 0` turns benchmarks off.
 | `mixed` | 1.1.0 | an even mix of the ones below that exist at the version |
 | `lookup` | 1.1.0 | filtered, paginated listing (following cursors); reads by id; check-in/out churn |
 | `rooms` | 1.2.0 | room list and room detail; animal location; churn |
-| `placement` | 2.2.0 | check-ins into a named room (species, heat and friendliness rules, many `409`s); filtered listing; room detail |
+| `placement` | 2.1.0 | check-ins into a named room (species, heat and friendliness rules, many `409`s); filtered listing; room detail |
 | `reservations` | 3.0.0 | bookings of 1 to 30 nights against a full calendar; reservations by night and room; rooms by night |
 
 Scenarios are cumulative: one introduced at a version runs at every later

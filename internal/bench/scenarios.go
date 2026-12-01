@@ -27,7 +27,7 @@ var scenarios = []scenario{
 		what: "filtered, paginated listings (vaccinated=true, limit=20, following next cursors), reads by id, and animals checked in and out (booked and cancelled from 3.0.0)"},
 	{name: "rooms", since: "1.2.0", next: roomsOp,
 		what: "room listings, single rooms and animal locations (for a date from 3.0.0) while animals move in and out"},
-	{name: "placement", since: "2.2.0", next: placement,
+	{name: "placement", since: "2.1.0", next: placement,
 		what: "placing animals into named rooms under the species, heat and friendliness rules, plus friendliness-filtered listings and room reads"},
 	{name: "reservations", since: "3.0.0", next: reservations,
 		what: "new reservations over date ranges against thousands of existing ones, reservation listings by date and room, and room reads for a date"},
@@ -280,7 +280,7 @@ func (w *world) seed(ctx context.Context, progress func(Progress)) error {
 		if j.species == "cat" && w.v.AtLeast("2.1.0") {
 			in["dog_friendly"] = rng.IntN(2) == 0
 		}
-		if j.species == "dog" && w.v.AtLeast("2.2.0") {
+		if j.species == "dog" && w.v.AtLeast("2.1.0") {
 			in["cat_friendly"] = []any{true, false, nil}[rng.IntN(3)]
 		}
 		j.in = in

@@ -54,16 +54,6 @@ func init() {
 		mixedRoom("unfriendly-cat-joins-dog", "2.1.0", obj{}, obj{"dog_friendly": false}, "cat", "compatibility_conflict"),
 		mixedRoom("dog-joins-unfriendly-cat", "2.1.0", obj{}, obj{"dog_friendly": false}, "dog", "compatibility_conflict"),
 		suite.Test{
-			ID: "v2/friendly/2.1-friendly-cat-with-dog", Since: "2.1.0", Until: "2.2.0",
-			Title: "A dog-friendly cat may share a room with a dog (2.1)",
-			Rule:  dogFriendlyRule,
-			Run: func(t *suite.T) {
-				room := createRoom(t, "large", "large")
-				placeIn(t, ready(t, "dog", nil)["id"], cage(room, 1))
-				placeIn(t, ready(t, "cat", obj{"dog_friendly": true})["id"], cage(room, 2))
-			},
-		},
-		suite.Test{
 			ID: "v2/friendly/cats-together", Since: "2.1.0", Until: visits,
 			Title: "Two cats that aren't dog friendly may share a room",
 			Rule:  "The rule is only about dogs and cats sharing a room.",
@@ -98,9 +88,9 @@ func init() {
 			},
 		},
 
-		// ---- 2.2.0: dogs have a say too --------------------------------------
+		// ---- dogs have a say too ----------------------------------------------
 		suite.Test{
-			ID: "v2/friendly/dog-default-null", Since: "2.2.0",
+			ID: "v2/friendly/dog-default-null", Since: "2.1.0",
 			Title: "A dog registered without cat_friendly has cat_friendly: null",
 			Rule:  "`cat_friendly` on dogs: `null` means unknown, and is the default.",
 			Run: func(t *suite.T) {
@@ -110,9 +100,9 @@ func init() {
 			},
 		},
 		suite.Test{
-			ID: "v2/friendly/dog-put-keeps", Since: "2.2.0",
+			ID: "v2/friendly/dog-put-keeps", Since: "2.1.0",
 			Title: "PUT without cat_friendly keeps a dog's cat_friendly",
-			Rule:  "`PUT /animals/{animal_id}` no longer clears a dog's `cat_friendly` when the field is omitted.",
+			Rule:  "`PUT /animals/{animal_id}` keeps a dog's `cat_friendly` when the field is omitted.",
 			Run: func(t *suite.T) {
 				a := createAnimal(t, "dog", obj{"cat_friendly": true})
 				r := t.Do("PUT", animalPath(a["id"]), animalInput("dog", obj{"name": a["name"], "breed": nil}))
@@ -123,7 +113,7 @@ func init() {
 			},
 		},
 		suite.Test{
-			ID: "v2/friendly/dog-put-sets", Since: "2.2.0",
+			ID: "v2/friendly/dog-put-sets", Since: "2.1.0",
 			Title: "PUT with cat_friendly false sets it",
 			Rule:  "`cat_friendly` is writable with `PUT`.",
 			Run: func(t *suite.T) {
@@ -134,7 +124,7 @@ func init() {
 			},
 		},
 		suite.Test{
-			ID: "v2/friendly/filter-cat-friendly", Since: "2.2.0",
+			ID: "v2/friendly/filter-cat-friendly", Since: "2.1.0",
 			Title: "GET /animals?cat_friendly=true|false filters dogs; unknown matches neither, cats never",
 			Rule:  "Only dogs whose `cat_friendly` equals the given value. Dogs with `null` match neither `true` nor `false`. Cats never match.",
 			Run: func(t *suite.T) {
@@ -152,11 +142,11 @@ func init() {
 				t.True(r, "cat_friendly=false excludes a cat-friendly dog", !has(got, yes), "excluded", "included")
 			},
 		},
-		mixedRoom("both-friendly", "2.2.0", obj{"cat_friendly": true}, obj{"dog_friendly": true}, "cat", ""),
-		mixedRoom("unknown-dog", "2.2.0", obj{}, obj{"dog_friendly": true}, "cat", "compatibility_conflict"),
-		mixedRoom("unfriendly-dog", "2.2.0", obj{"cat_friendly": false}, obj{"dog_friendly": true}, "dog", "compatibility_conflict"),
+		mixedRoom("both-friendly", "2.1.0", obj{"cat_friendly": true}, obj{"dog_friendly": true}, "cat", ""),
+		mixedRoom("unknown-dog", "2.1.0", obj{}, obj{"dog_friendly": true}, "cat", "compatibility_conflict"),
+		mixedRoom("unfriendly-dog", "2.1.0", obj{"cat_friendly": false}, obj{"dog_friendly": true}, "dog", "compatibility_conflict"),
 		suite.Test{
-			ID: "v2/friendly/dog-turns-unfriendly", Since: "2.2.0", Until: visits,
+			ID: "v2/friendly/dog-turns-unfriendly", Since: "2.1.0", Until: visits,
 			Title: "Making a checked-in dog not cat friendly while it shares a room with a cat is 409 compatibility_conflict",
 			Rule:  "A change to `dog_friendly` or `cat_friendly` on a checked-in animal that would break the rule in its current room fails with `409 compatibility_conflict`.",
 			Run: func(t *suite.T) {
@@ -172,12 +162,7 @@ func init() {
 
 // friendlyDog is what a dog needs to share a room with a friendly cat at
 // this version.
-func friendlyDog(t *suite.T) obj {
-	if t.Version().AtLeast("2.2.0") {
-		return obj{"cat_friendly": true}
-	}
-	return obj{}
-}
+func friendlyDog(t *suite.T) obj { return obj{"cat_friendly": true} }
 
 // mixedRoom puts a dog and a cat in one room; joiner is the species placed
 // second. code "" means it must be allowed.

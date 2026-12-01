@@ -28,15 +28,41 @@ info:
 
     Placement is checked only at check-in and when moving an animal.
 
+    **Owners.** Every animal belongs to exactly one owner (`/owners`). Two
+    phone numbers are the same when their digits are the same: `+358 40 123
+    4567`, `358401234567` and `(358) 40-123-4567` all name one owner. No two
+    owners share a phone number.
+
+    **The 1.x API (`/v1`).** Until 3.0.0 the Kennel API 1.5.0 stays served,
+    unchanged, with every path under `/v1`: `/v1/dogs`, `/v1/owners`,
+    `/v1/rooms`, and so on, with 1.x request and response shapes and 1.x
+    errors. It works on the same data as this API, but only knows dogs:
+
+    - Cats don't exist in `/v1`. `/v1/dogs/{dog_id}` for a cat is `404`, and
+      `/v1/owners/{owner_id}/dogs` lists dogs only.
+    - In `/v1` room views a cage holding a cat shows `dog_id: null`, but it is
+      not free: it doesn't count in `free_cage_count`, and placing a dog in it
+      is `409 cage_occupied`. An empty cage for cats only does count as free.
+    - Every rule of this API holds for changes made through `/v1` too. A rule
+      1.5.0 has no code for is answered with the closest 1.x one: asking for
+      a cage the dog may not use (`cage_wrong_species`) is
+      `400 invalid_placement`, and automatic placement skips such cages. A
+      cage whose room would then hold a dog and a cat that may not share a
+      room (`compatibility_conflict`) is `409 heat_conflict`, the only 1.x code
+      for a room-sharing rule, and automatic placement skips such rooms.
+    - A dog replaced with `PUT /v1/dogs/{dog_id}` keeps every field the 1.x
+      API doesn't know about.
+
     **Errors** use `application/problem+json` (RFC 9457). The `code` member
     carries the same machine-readable codes as 1.x did in `error`.
 
-    **Cats and dogs.** From 2.1.0 each cat has `dog_friendly`. A cat that is
-    not dog friendly may not share a room with any dog, in either direction:
-    such a cat cannot be placed in a room holding a dog, and a dog cannot be
-    placed in a room holding such a cat. Automatic placement skips rooms
-    that would break this rule. Violations of an explicit placement are
-    `409 compatibility_conflict`.
+    **Cats and dogs.** Each cat has `dog_friendly` and each dog has
+    `cat_friendly`. A dog and a cat may share a room only if the dog's
+    `cat_friendly` is `true` **and** the cat's `dog_friendly` is `true`. A dog
+    whose `cat_friendly` is `null` (unknown) is treated as not cat friendly
+    for placement. The rule applies in both directions and to every
+    dog/cat pair in the room. Automatic placement skips rooms that would break
+    it. Violations of an explicit placement are `409 compatibility_conflict`.
   license:
     name: MIT
     identifier: MIT
@@ -52,6 +78,8 @@ tags:
   description: Check-in, check-out and visit history.
 - name: vaccinations
   description: Vaccination records per animal.
+- name: owners
+  description: The people the animals belong to.
 - name: rooms
   description: Rooms, cages and who is where.
 paths:
@@ -118,10 +146,24 @@ paths:
         description: Only dogs whose `in_heat` matches. Cats and male dogs never match.
         schema:
           type: boolean
+      - name: owner_id
+        in: query
+        required: false
+        description: Only this owner's animals.
+        schema:
+          type: string
       - name: dog_friendly
         in: query
         required: false
         description: Only cats whose `dog_friendly` matches. Dogs never match.
+        schema:
+          type: boolean
+      - name: cat_friendly
+        in: query
+        required: false
+        description: |
+          Only dogs whose `cat_friendly` equals the given value. Dogs with
+          `null` match neither `true` nor `false`. Cats never match.
         schema:
           type: boolean
     post:
@@ -173,6 +215,180 @@ paths:
         heat_conflict`; move one of the animals first.
 
         Cats have no `in_heat` field; sending it for a cat is `400 validation_failed`.
+
+        Owner: give either `owner_id` (an existing owner) or `owner` (name and
+        phone), not both and not neither (`400 validation_failed`). An unknown
+        `owner_id` is `422 unknown_owner`. An inline `owner` is matched to the
+        existing owner with the same phone number (see the API description),
+        and that owner is used as it is: the inline name does not change it.
+        When no owner has that phone number, a new owner is created from the
+        inline details.
+  /animals/import:
+    post:
+      tags:
+      - animals
+      operationId: importAnimals
+      summary: Register many animals at once
+      description: |
+        The body is newline-delimited JSON: one `AnimalInput` object per line,
+        at most 10,000 lines. Blank lines are skipped and not counted. More
+        lines are rejected as a whole with `400 too_many_lines` and nothing is
+        imported.
+
+        Each line is imported or rejected on its own, by the same rules as
+        `POST /animals`, in order: an inline owner on line 7 matches the owner
+        created by an inline owner on line 3. A rejected line doesn't stop the
+        rest. Lines are numbered from 1, counting blank lines.
+      requestBody:
+        required: true
+        content:
+          application/x-ndjson:
+            schema:
+              type: string
+      responses:
+        '200':
+          description: What was imported and what was rejected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /owners:
+    get:
+      tags:
+      - owners
+      operationId: listOwners
+      summary: List owners
+      description: Owners ordered by `created_at` ascending, one page at a time.
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      - name: phone
+        in: query
+        required: false
+        description: Only the owner with this phone number, compared by digits.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: A page of owners.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+    post:
+      tags:
+      - owners
+      operationId: createOwner
+      summary: Register an owner
+      description: |
+        A phone number another owner already has is `409 phone_taken`, with
+        that owner's id in the problem's `owner_id`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Owner'
+      responses:
+        '201':
+          description: The new owner.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerRecord'
+          headers:
+            Location:
+              description: URL of the new owner, `/owners/{owner_id}`.
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /owners/{owner_id}:
+    parameters:
+    - $ref: '#/components/parameters/OwnerId'
+    get:
+      tags:
+      - owners
+      operationId: getOwner
+      summary: Get an owner
+      responses:
+        '200':
+          description: The owner.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerRecord'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags:
+      - owners
+      operationId: replaceOwner
+      summary: Replace an owner's details
+      description: |
+        Every animal of the owner shows the new details at once. A phone
+        number another owner has is `409 phone_taken`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Owner'
+      responses:
+        '200':
+          description: The updated owner.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags:
+      - owners
+      operationId: deleteOwner
+      summary: Remove an owner
+      description: An owner who still has animals can't be removed (`409 owner_has_animals`).
+      responses:
+        '204':
+          description: The owner was removed.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /owners/{owner_id}/animals:
+    parameters:
+    - $ref: '#/components/parameters/OwnerId'
+    get:
+      tags:
+      - owners
+      operationId: listOwnerAnimals
+      summary: List an owner's animals
+      description: The owner's animals ordered by `created_at` ascending, one page at a time.
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '200':
+          description: A page of animals.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnimalPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /animals/{animal_id}:
     parameters:
     - $ref: '#/components/parameters/AnimalId'
@@ -196,7 +412,8 @@ paths:
       operationId: replaceAnimal
       summary: Replace an animal's details
       description: |
-        Replaces all writable fields. Omitted optional fields are cleared.
+        Replaces all writable fields. Omitted optional fields are cleared,
+        except a dog's `cat_friendly`, which is kept.
         Read-only fields in the body are ignored. `species` cannot change: a
         different `species` fails with `409` and code `species_immutable`.
 
@@ -222,8 +439,20 @@ paths:
 
         Cats have no `in_heat` field; sending it for a cat is `400 validation_failed`.
 
-        Setting a checked-in cat's `dog_friendly` to `false` while its room holds
-        a dog fails with `409 compatibility_conflict`.
+        Owner: give either `owner_id` (an existing owner) or `owner` (name and
+        phone), not both and not neither (`400 validation_failed`). An unknown
+        `owner_id` is `422 unknown_owner`. An inline `owner` is matched to the
+        existing owner with the same phone number (see the API description),
+        and that owner is used as it is: the inline name does not change it.
+        When no owner has that phone number, a new owner is created from the
+        inline details.
+
+        Changing an animal's owner leaves the previous owner in place, even
+        with no animals left.
+
+        A change to `dog_friendly` or `cat_friendly` on a checked-in animal that
+        would break the rule in its current room fails with
+        `409 compatibility_conflict`.
       requestBody:
         required: true
         content:
@@ -293,7 +522,7 @@ paths:
         | `409` | `cage_occupied` | the requested cage holds another animal |
         | `409` | `cage_wrong_species` | the requested cage is restricted to the other species |
         | `409` | `cage_too_small` | the animal does not fit the requested cage's size |
-        | `409` | `compatibility_conflict` | the requested cage's room mixes dogs with a cat that is not dog friendly |
+        | `409` | `compatibility_conflict` | the requested cage's room would hold a dog and a cat that may not share a room |
         | `409` | `heat_conflict` | the requested cage's room breaks the heat rule |
         | `409` | `room_full` | no free cage in `room_id` fits the animal |
         | `409` | `no_cage_available` | no free cage anywhere fits the animal |
@@ -620,6 +849,12 @@ components:
       required: true
       schema:
         type: string
+    OwnerId:
+      name: owner_id
+      in: path
+      required: true
+      schema:
+        type: string
     AnimalId:
       name: animal_id
       in: path
@@ -699,6 +934,7 @@ components:
           type: string
           minLength: 1
           maxLength: 40
+          description: Must contain at least one digit (`400 validation_failed`).
     CheckInInput:
       type: object
       additionalProperties: false
@@ -957,6 +1193,77 @@ components:
       properties:
         in_heat:
           type: boolean
+    OwnerRecord:
+      type: object
+      required:
+      - id
+      - name
+      - phone
+      - created_at
+      - updated_at
+      properties:
+        id:
+          type: string
+          readOnly: true
+        name:
+          type: string
+        phone:
+          type: string
+          description: As last written, not normalised.
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+    OwnerPage:
+      type: object
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OwnerRecord'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `cursor` to get the next page. `null` on the last page.
+    ImportResult:
+      type: object
+      required:
+      - imported
+      - rejected
+      - errors
+      properties:
+        imported:
+          type: integer
+          minimum: 0
+        rejected:
+          type: integer
+          minimum: 0
+        errors:
+          type: array
+          description: One entry per rejected line, in line order.
+          items:
+            type: object
+            required:
+            - line
+            - code
+            - detail
+            properties:
+              line:
+                type: integer
+                minimum: 1
+              code:
+                type: string
+                description: The code `POST /animals` would have answered with.
+              detail:
+                type: string
     Species:
       type: string
       enum:
@@ -976,7 +1283,6 @@ components:
       - name
       - sex
       - neutered
-      - owner
       properties:
         species:
           type: string
@@ -1023,11 +1329,21 @@ components:
           description: Body weight with unit. Converted value must be within the `weight_kg` bounds.
         owner:
           $ref: '#/components/schemas/Owner'
+        owner_id:
+          type: string
         notes:
           type:
           - string
           - 'null'
           maxLength: 2000
+        cat_friendly:
+          type:
+          - boolean
+          - 'null'
+          description: |
+            `null` means unknown. Defaults to `null` on create. Omitting it on
+            `PUT` leaves the stored value unchanged (unlike every other optional
+            field), because the front desk kept wiping it by accident.
     CatInput:
       type: object
       additionalProperties: false
@@ -1036,7 +1352,6 @@ components:
       - name
       - sex
       - neutered
-      - owner
       properties:
         species:
           type: string
@@ -1079,6 +1394,8 @@ components:
           description: Body weight with unit. Converted value must be within the `weight_kg` bounds.
         owner:
           $ref: '#/components/schemas/Owner'
+        owner_id:
+          type: string
         notes:
           type:
           - string
@@ -1108,9 +1425,11 @@ components:
       - sex
       - neutered
       - in_heat
+      - cat_friendly
       - weight_kg
       - weight
       - owner
+      - owner_id
       - notes
       - vaccinated
       - checked_in
@@ -1143,6 +1462,11 @@ components:
           - boolean
           - 'null'
           description: '`null` for males; `true` or `false` for females.'
+        cat_friendly:
+          type:
+          - boolean
+          - 'null'
+          description: '`null` means unknown.'
         weight_kg:
           type:
           - number
@@ -1159,6 +1483,9 @@ components:
           description: '`weight_kg` formatted as `<value>kg` with one decimal.'
         owner:
           $ref: '#/components/schemas/Owner'
+          description: The owner's current name and phone.
+        owner_id:
+          type: string
         notes:
           type:
           - string
@@ -1193,6 +1520,7 @@ components:
       - weight_kg
       - weight
       - owner
+      - owner_id
       - notes
       - vaccinated
       - checked_in
@@ -1238,6 +1566,9 @@ components:
           description: '`weight_kg` formatted as `<value>kg` with one decimal.'
         owner:
           $ref: '#/components/schemas/Owner'
+          description: The owner's current name and phone.
+        owner_id:
+          type: string
         notes:
           type:
           - string
@@ -1308,13 +1639,17 @@ components:
           description: Machine-readable code. One of `validation_failed`, `not_found`, `already_checked_in`,
             `not_checked_in`, `animal_checked_in`, `vaccination_missing`, `invalid_cursor`, `invalid_placement`,
             `cage_occupied`, `cage_too_small`, `room_full`, `no_cage_available`, `room_name_taken`, `room_occupied`,
-            `weight_mismatch`, `heat_conflict`, `not_applicable`, `cage_wrong_species`, `species_immutable`,
+            `weight_mismatch`, `heat_conflict`, `not_applicable`, `cage_wrong_species`, `species_immutable`, `unknown_owner`, `phone_taken`,
+            `owner_has_animals`, `too_many_lines`,
             `compatibility_conflict`.
         missing:
           type: array
           items:
             $ref: '#/components/schemas/VaccineType'
           description: Only for `vaccination_missing`.
+        owner_id:
+          type: string
+          description: Only for `phone_taken`, the owner who has the phone number.
         invalid_params:
           type: array
           description: 'Only for `validation_failed`: one entry per offending field.'

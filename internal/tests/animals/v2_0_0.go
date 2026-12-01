@@ -353,7 +353,7 @@ func init() {
 				}
 				placeIn(t, ready(t, "cat", catOver)["id"], cage(room, 1))
 				over := obj{"sex": "female", "neutered": false, "in_heat": true}
-				if t.Version().AtLeast("2.2.0") {
+				if t.Version().AtLeast("2.1.0") {
 					over["cat_friendly"] = true
 				}
 				a := ready(t, "dog", over)

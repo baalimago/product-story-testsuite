@@ -100,7 +100,7 @@ func TestSlowGate(t *testing.T) {
 }
 
 func TestPlan(t *testing.T) {
-	v := suite.MustVersion("2.1.0")
+	v := suite.MustVersion("2.0.0")
 	if p := Plan(v, false); !slices.Equal(p, []string{Mixed}) {
 		t.Errorf("most versions run only the mix: %v", p)
 	}
@@ -110,8 +110,8 @@ func TestPlan(t *testing.T) {
 	if Plan(suite.MustVersion("1.0.0"), true) != nil {
 		t.Error("nothing before 1.1.0")
 	}
-	if !Introduces(suite.MustVersion("2.2.0")) || Introduces(v) {
-		t.Error("placement starts at 2.2.0")
+	if !Introduces(suite.MustVersion("2.1.0")) || Introduces(v) {
+		t.Error("placement starts at 2.1.0")
 	}
 }
 
