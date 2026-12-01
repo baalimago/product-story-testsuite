@@ -130,6 +130,7 @@ type runner struct {
 	svcNet, agentNet string
 	snapshot         string
 	kept             []suite.Record
+	migrated         map[string]string
 
 	stepsFile *os.File
 	steps     []results.Step
@@ -450,7 +451,7 @@ func (r *runner) version(ctx context.Context, it *status.Item, v suite.Version, 
 			// The next version starts from this round's data. A round that
 			// never started a database leaves the previous data in place.
 			if g.Snapshot != "" {
-				r.snapshot, r.kept = g.Snapshot, g.Kept
+				r.snapshot, r.kept, r.migrated = g.Snapshot, g.Kept, g.Migrated
 			}
 			return summary(), nil
 		}

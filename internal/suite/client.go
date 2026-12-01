@@ -25,6 +25,9 @@ func init() {
 type Env struct {
 	BaseURL string
 	Version Version
+	// Header is sent with every request (a login token, say); a test's own
+	// headers win.
+	Header map[string]string
 	Spec    *openapi3.T
 	router  routers.Router
 	http    *http.Client
@@ -109,6 +112,12 @@ type Body = any
 // Do sends a request and checks the response against the spec. A contract
 // violation is recorded as a failure but does not stop the test.
 func (t *T) Do(method, path string, body Body) *Resp {
+	return t.DoWith(method, path, body, nil)
+}
+
+// DoWith is Do with extra request headers, which replace the defaults
+// (Content-Type, say, or Authorization).
+func (t *T) DoWith(method, path string, body Body, headers map[string]string) *Resp {
 	env := t.env
 	var raw []byte
 	switch b := body.(type) {
@@ -133,6 +142,16 @@ func (t *T) Do(method, path string, body Body) *Resp {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json, application/problem+json")
+	for k, v := range env.Header {
+		req.Header.Set(k, v)
+	}
+	for k, v := range headers {
+		if v == "" {
+			req.Header.Del(k)
+		} else {
+			req.Header.Set(k, v)
+		}
+	}
 
 	httpResp, err := env.http.Do(req)
 	if err != nil {

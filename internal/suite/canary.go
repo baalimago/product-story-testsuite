@@ -46,3 +46,32 @@ func CanaryAt(v Version) (Canary, error) {
 	}
 	return Canary{}, fmt.Errorf("no canary for %s", v)
 }
+
+// Migration checks one upgrade's data migration: Before writes data
+// through the API of the version before To, at the end of that version's
+// grading; After reads it through To's API and checks what the release
+// note says the upgrade does to it. psts runs them with a database only.
+type Migration struct {
+	To          string // the version that migrates
+	ID          string
+	Title, Rule string
+	Before      func(t *T) map[string]string
+	After       func(t *T, state map[string]string)
+}
+
+var migrations = map[string]Migration{}
+
+// AddMigration registers a migration check, one per version.
+func AddMigration(m Migration) {
+	MustVersion(m.To)
+	if _, dup := migrations[m.To]; dup {
+		panic("two migrations to " + m.To)
+	}
+	migrations[m.To] = m
+}
+
+// MigrationTo is the migration check of the upgrade to v, if there is one.
+func MigrationTo(v Version) (Migration, bool) {
+	m, ok := migrations[v.String()]
+	return m, ok
+}

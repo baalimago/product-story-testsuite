@@ -2,6 +2,7 @@
 package v1
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"sync/atomic"
@@ -263,4 +264,12 @@ func init() {
 			}
 		},
 	})
+}
+
+func mustJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
 }

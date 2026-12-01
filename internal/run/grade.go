@@ -32,6 +32,8 @@ type gradeResult struct {
 	// canary records written last, for the next version to check.
 	Snapshot string
 	Kept     []suite.Record
+	// Migrated is what the next version's migration check wrote, if any.
+	Migrated map[string]string
 }
 
 func (g gradeResult) testsPassed() bool { return g.Setup == "" && g.Summary.Failed == 0 }
@@ -329,6 +331,16 @@ func (r *runner) benchAt(v suite.Version) bool {
 	return r.cfg.Bench.Rate > 0 && len(bench.Applies(v)) > 0
 }
 
+// next is the version after v in this run.
+func (r *runner) next(v suite.Version) (suite.Version, bool) {
+	for i, s := range r.story {
+		if s == v && i+1 < len(r.story) {
+			return r.story[i+1], true
+		}
+	}
+	return suite.Version{}, false
+}
+
 // fullBench says whether v runs every scenario on its own, not only the
 // mix: where a scenario starts, at the last version of each major line,
 // and at the end of the run. That is enough to see which hot path got
@@ -521,6 +533,13 @@ func (r *runner) durability(ctx context.Context, seq []planned, v suite.Version,
 	// the explanation in the report.
 	const rule = "The service is graded with a Postgres database at $DATABASE_URL. Its workspace is read-only to it and /tmp starts empty, so its data belongs in the database. Whatever the service acknowledged must survive it being killed at any moment (SIGKILL) and started again, and an upgrade to the next version."
 	var out []planned
+	if m, ok := suite.MigrationTo(v); ok && r.migrated != nil {
+		state := r.migrated
+		out = append(out, planned{Test: suite.Test{
+			ID: m.ID, Since: v.String(), Title: m.Title, Rule: m.Rule,
+			Run: func(t *suite.T) { m.After(t, state) },
+		}})
+	}
 	if len(r.kept) > 0 {
 		kept := r.kept
 		out = append(out, planned{Test: suite.Test{
@@ -556,5 +575,15 @@ func (r *runner) durability(ctx context.Context, seq []planned, v suite.Version,
 		Rule:  rule,
 		Run:   func(t *suite.T) { res.Kept = c.Write(t) },
 	}})
+	if next, ok := r.next(v); ok {
+		if m, ok := suite.MigrationTo(next); ok {
+			out = append(out, planned{Test: suite.Test{
+				ID: m.ID + "/before", Since: v.String(),
+				Title: "Records can be written for the upgrade to " + next.String(),
+				Rule:  rule,
+				Run:   func(t *suite.T) { res.Migrated = m.Before(t) },
+			}})
+		}
+	}
 	return out, nil
 }
