@@ -260,3 +260,21 @@ func init() {
 		},
 	})
 }
+
+// placement is where a reservation puts its animal: from 4.0.0 its first
+// segment, before that the reservation itself (room_id, cage_id).
+func placement(t *suite.T, res any) obj {
+	m, _ := res.(obj)
+	if !t.Version().AtLeast("4.0.0") {
+		return m
+	}
+	segs, _ := m["segments"].([]any)
+	if len(segs) == 0 {
+		return obj{}
+	}
+	s, _ := segs[0].(obj)
+	return s
+}
+
+func resCage(t *suite.T, res any) any { return placement(t, res)["cage_id"] }
+func resRoom(t *suite.T, res any) any { return placement(t, res)["room_id"] }

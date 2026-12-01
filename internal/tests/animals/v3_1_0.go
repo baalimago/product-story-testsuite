@@ -22,6 +22,16 @@ func setPrices(t *suite.T, currency string, small, medium, large int) {
 	t.Status(r, 200)
 }
 
+// priceObj is the whole price as the version shows it; 4.0.0 moves
+// nightly to the segments.
+func priceObj(t *suite.T, currency string, nightly, subtotal, discount, total int) obj {
+	p := obj{"currency": currency, "subtotal": subtotal, "discount_percent": discount, "total": total}
+	if !t.Version().AtLeast("4.0.0") {
+		p["nightly"] = nightly
+	}
+	return p
+}
+
 func price(t *suite.T, id any) (*suite.Resp, obj) {
 	r := t.Do("GET", reservationPath(id), nil)
 	t.Status(r, 200)
@@ -31,7 +41,11 @@ func price(t *suite.T, id any) (*suite.Resp, obj) {
 
 func checkPrice(t *suite.T, what string, id any, nightly, subtotal, discount, total int) {
 	r, p := price(t, id)
-	t.Equal(r, what+": nightly", nightly, p["nightly"])
+	if t.Version().AtLeast("4.0.0") {
+		t.Equal(r, what+": nightly (of the first segment)", nightly, placement(t, r.Obj(t))["nightly"])
+	} else {
+		t.Equal(r, what+": nightly", nightly, p["nightly"])
+	}
 	t.Equal(r, what+": subtotal", subtotal, p["subtotal"])
 	t.Equal(r, what+": discount_percent", discount, p["discount_percent"])
 	t.Equal(r, what+": total", total, p["total"])
@@ -128,7 +142,7 @@ func init() {
 				_, d, _, dogs, _ := pricedPair(t)
 				res := reserveIn(t, d["id"], cage(dogs, 3), nights(0, 3))
 				p, _ := res["price"].(obj)
-				t.Equal(nil, "POST /reservations returns the price", obj{"currency": "EUR", "nightly": 3000, "subtotal": 9000, "discount_percent": 0, "total": 9000}, p)
+				t.Equal(nil, "POST /reservations returns the price", priceObj(t, "EUR", 3000, 9000, 0, 9000), p)
 			},
 		},
 		suite.Test{
@@ -170,7 +184,7 @@ func init() {
 				res := reserveIn(t, d["id"], cage(dogs, 1), nights(0, 2))
 				setPrices(t, "SEK", 9000, 9000, 9000)
 				r, p := price(t, res["id"])
-				t.Equal(r, "the price as booked", obj{"currency": "EUR", "nightly": 1000, "subtotal": 2000, "discount_percent": 0, "total": 2000}, p)
+				t.Equal(r, "the price as booked", priceObj(t, "EUR", 1000, 2000, 0, 2000), p)
 				res2 := reserveIn(t, d["id"], cage(dogs, 1), nights(0, 1))
 				checkPrice(t, "a booking after the change", res2["id"], 9000, 9000, 0, 9000)
 			},

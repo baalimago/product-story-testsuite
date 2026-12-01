@@ -77,8 +77,8 @@ func init() {
 				t.Status(r, 201)
 				res := r.Obj(t)
 				t.Equal(r, "nights counts start_date up to, not including, end_date", 3, res["nights"])
-				t.Equal(r, "the reservation is in the requested cage", cage(room, 1)["id"], res["cage_id"])
-				t.Equal(r, "the reservation names the cage's room", room["id"], res["room_id"])
+				t.Equal(r, "the reservation is in the requested cage", cage(room, 1)["id"], resCage(t, res))
+				t.Equal(r, "the reservation names the cage's room", room["id"], resRoom(t, res))
 				t.Equal(r, "the reservation records dropped_off_by", "Grace", res["dropped_off_by"])
 				id, _ := res["id"].(string)
 				t.Equal(r, "Location header points at the reservation", "/reservations/"+id, r.Header.Get("Location"))
@@ -373,7 +373,7 @@ func init() {
 				room := createRoom(t, "large", "small")
 				a := ready(t, "dog", obj{"weight_kg": 5})
 				res := reserve(t, a["id"], nights(0, 2), obj{"room_id": room["id"]})
-				t.Equal(nil, "the dog gets cage 2, the small one", cage(room, 2)["id"], res["cage_id"])
+				t.Equal(nil, "the dog gets cage 2, the small one", cage(room, 2)["id"], resCage(t, res))
 			},
 		},
 		suite.Test{
@@ -386,7 +386,7 @@ func init() {
 				reserveIn(t, ready(t, "dog", nil)["id"], cage(room, 1), s.shift(3, 0))
 				a := ready(t, "dog", nil)
 				res := reserve(t, a["id"], s, obj{"room_id": room["id"]})
-				t.Equal(nil, "cage 1 is taken for part of the stay, so cage 2 is used", cage(room, 2)["id"], res["cage_id"])
+				t.Equal(nil, "cage 1 is taken for part of the stay, so cage 2 is used", cage(room, 2)["id"], resCage(t, res))
 			},
 		},
 		suite.Test{
@@ -545,7 +545,7 @@ func init() {
 				t.Status(t.Do("PUT", animalPath(a["id"]), animalInput("dog", obj{"name": a["name"], "weight_kg": 40})), 200)
 				r := t.Do("GET", reservationPath(res["id"]), nil)
 				t.Status(r, 200)
-				t.Equal(r, "the reservation keeps its cage", cage(room, 1)["id"], r.Obj(t)["cage_id"])
+				t.Equal(r, "the reservation keeps its cage", cage(room, 1)["id"], resCage(t, r.Obj(t)))
 			},
 		},
 		suite.Test{

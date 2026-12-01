@@ -53,7 +53,7 @@ func init() {
 			}
 			t.Equal(r, "the past visit's reservation starts on the check-in date", date(in), res["start_date"])
 			t.Equal(r, "the past visit's reservation ends on the check-out date, or the day after a same-day check-in", date(end), res["end_date"])
-			t.Equal(r, "the past visit's reservation is in its cage", s["closed_cage"], res["cage_id"])
+			t.Equal(r, "the past visit's reservation is in its cage", s["closed_cage"], resCage(t, res))
 			t.Equal(r, "the past visit's reservation keeps dropped_off_by", "Grace", res["dropped_off_by"])
 
 			r2 := t.Do("GET", reservationPath(s["open"]), nil)
@@ -64,7 +64,7 @@ func init() {
 			t.True(r2, "the open visit's reservation runs to tomorrow (UTC) as of the upgrade",
 				endOpen.After(day(s["open_in"])) && !endOpen.After(today().AddDate(0, 0, 1)),
 				"the day after the upgrade", show(open["end_date"]))
-			t.Equal(r2, "the open visit's reservation is in its cage", s["open_cage"], open["cage_id"])
+			t.Equal(r2, "the open visit's reservation is in its cage", s["open_cage"], resCage(t, open))
 
 			es, last := audit(t, "visit", s["closed"])
 			t.Equal(last, "the 2.x audit entries of the visit are still there", []any{"create", "update"}, actions(es))
@@ -125,7 +125,7 @@ func init() {
 				es, last := audit(t, "reservation", res["id"])
 				t.Equal(last, "create, then delete", []any{"create", "delete"}, actions(es))
 				if len(es) == 2 {
-					t.Equal(last, "the delete's before is the reservation", res["cage_id"], field(es[1]["before"], "cage_id"))
+					t.Equal(last, "the delete's before is the reservation", resCage(t, res), resCage(t, es[1]["before"]))
 				}
 			},
 		},

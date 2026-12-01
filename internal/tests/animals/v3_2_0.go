@@ -184,7 +184,7 @@ func init() {
 				a := ready(t, "cat", nil)
 				res := reserve(t, a["id"], nights(0, 1), obj{"location_id": loc["id"]})
 				t.Equal(nil, "placed at the location", loc["id"], res["location_id"])
-				t.Equal(nil, "in its only room", room["id"], res["room_id"])
+				t.Equal(nil, "in its only room", room["id"], resRoom(t, res))
 				other := createLocation(t)
 				r := t.Do("POST", "/reservations", nights(0, 1).body(a["id"], obj{"location_id": other["id"], "room_id": room["id"]}))
 				t.Error(r, 400, "invalid_placement")
