@@ -40,6 +40,13 @@ a later release deliberately breaks it (e.g. the bare-array `GET /dogs`
 stops at 1.1.0). Within a major, older tests keep running, so regressions
 count.
 
+A test can also carry a `Mount`: an older API that newer versions keep
+serving under a path prefix. 2.x serves the 1.5.0 API under `/v1` until
+3.0.0, so every 1.x test that still holds at 1.5.0 keeps running in 2.x
+against `/v1`, checked against the 1.5.0 spec, with `t.Version()` reporting
+1.5.0. The v1 package's `add` sets this for every test without an explicit
+`Until`.
+
 ## What every test gets for free
 
 Every response is validated against that version's `openapi.yaml`

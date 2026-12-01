@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -29,8 +31,38 @@ type Env struct {
 	// headers win.
 	Header map[string]string
 	Spec    *openapi3.T
-	router  routers.Router
-	http    *http.Client
+	// Prefix is put before every path: where an older API is mounted.
+	Prefix string
+	router routers.Router
+	http   *http.Client
+	specDir string // holds <version>/openapi.yaml
+	parent *Env      // the service's own API, when this is a mount
+	mounts *sync.Map // prefix+version -> *Env, shared by an Env and its mounts
+}
+
+// Mounted is the API of version as, served by the same service under
+// prefix. It shares the service's headers, so a login applies to it too.
+func (e *Env) Mounted(prefix string, as Version) (*Env, error) {
+	key := prefix + "@" + as.String()
+	if m, ok := e.mounts.Load(key); ok {
+		return m.(*Env), nil
+	}
+	m, err := NewEnv(e.BaseURL+prefix, filepath.Join(e.specDir, as.String(), "openapi.yaml"), as)
+	if err != nil {
+		return nil, err
+	}
+	m.BaseURL, m.Prefix, m.parent, m.mounts = e.BaseURL, prefix, e, e.mounts
+	got, _ := e.mounts.LoadOrStore(key, m)
+	return got.(*Env), nil
+}
+
+// header is what every request carries: the service's own, even through a
+// mount.
+func (e *Env) header() map[string]string {
+	if e.parent != nil {
+		return e.parent.header()
+	}
+	return e.Header
 }
 
 // NewEnv loads and validates the spec and points it at baseURL.
@@ -58,6 +90,8 @@ func NewEnv(baseURL, specPath string, v Version) (*Env, error) {
 		Spec:    doc,
 		router:  router,
 		http:    &http.Client{Timeout: 10 * time.Second},
+		specDir: filepath.Dir(filepath.Dir(specPath)),
+		mounts:  &sync.Map{},
 	}, nil
 }
 
@@ -133,6 +167,7 @@ func (t *T) DoWith(method, path string, body Body, headers map[string]string) *R
 			panic(fmt.Sprintf("marshal request body: %v", err))
 		}
 	}
+	path = env.Prefix + path
 	rec := Req{Method: method, Path: path, Body: string(raw)}
 	req, err := http.NewRequest(method, env.BaseURL+path, bytes.NewReader(raw))
 	if err != nil {
@@ -142,7 +177,7 @@ func (t *T) DoWith(method, path string, body Body, headers map[string]string) *R
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json, application/problem+json")
-	for k, v := range env.Header {
+	for k, v := range env.header() {
 		req.Header.Set(k, v)
 	}
 	for k, v := range headers {
@@ -195,7 +230,7 @@ func (t *T) checkContract(req *http.Request, reqBody []byte, resp *Resp) {
 		// unless the test is checking that a removed path is gone.
 		return
 	}
-	resp.Route = route.Path
+	resp.Route = t.env.Prefix + route.Path
 	in := &openapi3filter.RequestValidationInput{
 		Request:    routeReq,
 		PathParams: params,

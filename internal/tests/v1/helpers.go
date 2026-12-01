@@ -13,12 +13,16 @@ import (
 
 type obj = map[string]any
 
-// add registers 1.x tests. /dogs is gone in 2.0.0, so a test without an
-// explicit Until stops there.
+// v1Mount is where 2.x keeps serving the 1.5.0 API.
+var v1Mount = &suite.Mount{From: "2.0.0", Prefix: "/v1", As: "1.5.0"}
+
+// add registers 1.x tests. A test that still holds at 1.5.0 keeps running
+// in 2.x against the 1.5.0 API under /v1, until that goes in 3.0.0.
 func add(tests ...suite.Test) {
 	for i := range tests {
 		if tests[i].Until == "" {
-			tests[i].Until = "2.0.0"
+			tests[i].Until = "3.0.0"
+			tests[i].Mount = v1Mount
 		}
 	}
 	suite.Add(tests...)

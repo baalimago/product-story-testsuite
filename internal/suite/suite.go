@@ -23,7 +23,17 @@ type Test struct {
 	Since string
 	// Until is the first version it no longer applies to (exclusive), or "".
 	Until string
+	// Mount, when set, runs the test against an older API that a newer
+	// version still serves under a path prefix.
+	Mount *Mount
 	Run   func(t *T)
+}
+
+// Mount is an older API kept alive inside newer versions: from version
+// From on, the test runs against Prefix, checked against the spec of As
+// (and t.Version() is As).
+type Mount struct {
+	From, Prefix, As string
 }
 
 func (tc Test) AppliesTo(v Version) bool {
@@ -42,6 +52,10 @@ func Add(tests ...Test) {
 			panic(fmt.Sprintf("suite.Add: test %q is missing ID, Title, Since or Run", tc.ID))
 		}
 		MustVersion(tc.Since)
+		if tc.Mount != nil {
+			MustVersion(tc.Mount.From)
+			MustVersion(tc.Mount.As)
+		}
 		if tc.Until != "" {
 			MustVersion(tc.Until)
 		}
@@ -88,8 +102,18 @@ func Run(env *Env, tests []Test) []Result {
 }
 
 func runOne(env *Env, tc Test) (res Result) {
-	t := &T{env: env, test: tc}
 	start := time.Now()
+	if m := tc.Mount; m != nil && env.Version.AtLeast(m.From) {
+		mounted, err := env.Mounted(m.Prefix, MustVersion(m.As))
+		if err != nil {
+			return Result{ID: tc.ID, Title: tc.Title, Failures: []Failure{{
+				TestID: tc.ID, Kind: KindHarness, Message: "mount " + m.Prefix + ": " + err.Error(),
+				GroupKey: "harness-mount|" + m.Prefix,
+			}}}
+		}
+		env = mounted
+	}
+	t := &T{env: env, test: tc}
 	defer func() {
 		if r := recover(); r != nil {
 			if _, ok := r.(abort); !ok {
