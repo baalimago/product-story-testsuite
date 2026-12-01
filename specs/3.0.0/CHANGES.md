@@ -1,6 +1,7 @@
 # Kennel API 3.0.0
 
-Customers want to book ahead. This is a breaking release.
+Customers want to book ahead. This is a breaking release, and `/v1` is
+finally gone.
 
 ## Added
 
@@ -12,6 +13,7 @@ Customers want to book ahead. This is a breaking release.
   `DELETE /animals/{animal_id}/heat-periods/{heat_period_id}`.
 - `date` query parameter on `GET /rooms`, `GET /rooms/{room_id}` and
   `GET /animals/{animal_id}/location`.
+- Owners can read their own animals' reservations with their login.
 
 ## Changed
 
@@ -20,9 +22,20 @@ Customers want to book ahead. This is a breaking release.
 - Animals and rooms with reservations can't be deleted
   (`409 has_reservations`, `409 room_has_reservations`).
 - Location without a reservation on that date is `409 not_booked`.
+- The audit log records reservations and heat periods instead of visits.
 
 ## Removed
 
+- `/v1`.
 - Check-in, check-out, move and visit history.
 - `PUT /animals/{animal_id}/heat`.
 - `checked_in` on animals and the `present` filter.
+
+## Upgrading
+
+Nothing is thrown away. Every visit becomes a reservation in the same cage
+over the nights it covered (to the day after check-in when the animal left
+the same day), keeping the visit's id and `dropped_off_by`. Animals checked
+in when 3.0.0 goes live get a reservation from their check-in date to
+tomorrow. These reservations may break today's rules; only new ones are
+checked.

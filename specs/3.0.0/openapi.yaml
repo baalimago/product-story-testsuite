@@ -52,13 +52,76 @@ info:
     **Heat** is now recorded as periods, not a flag: `in_heat` on a dog is
     read-only and says whether today (UTC) falls inside one of its periods.
 
+    **Owners.** Every animal belongs to exactly one owner (`/owners`). Two
+    phone numbers are the same when their digits are the same: `+358 40 123
+    4567`, `358401234567` and `(358) 40-123-4567` all name one owner. No two
+    owners share a phone number.
+
+    **From 2.x.** Nothing is thrown away. Every visit becomes a reservation
+    in the same cage over the nights it covered: from the check-in date to
+    the check-out date, or to the day after the check-in date when the
+    animal left the same day. An animal still checked in when 3.0.0 starts
+    gets a reservation from its check-in date to tomorrow (UTC). These
+    reservations keep the visit's id and `dropped_off_by`, and may break
+    today's rules (vaccinations, say, weren't checked for every night then):
+    only reservations made from now on are checked. `/v1` is gone.
+
+    **Logins and roles.** Every request except `GET /health` and
+    `POST /login` needs `Authorization: Bearer <token>`, with a token from
+    `POST /login`. Without a valid token the answer is `401 unauthorized`;
+    with a token whose role may not make the request, `403 forbidden`. A
+    token stays valid for at least 24 hours, also across restarts and
+    upgrades of the service. Every login has one role:
+
+    - `admin` may do everything.
+    - `staff` may do everything except `DELETE /rooms/{room_id}` and
+      `GET /audit`.
+    - `owner` may only read their own animals, their reservations and
+      themselves: `GET /animals` (their animals only), `GET /animals/{animal_id}`
+      and the `GET`s under it (`/vaccinations`, `/heat-periods`, `/location`)
+      for their own animals, `GET /reservations` (their animals' only) and
+      `GET /reservations/{reservation_id}` for their animals, and
+      `GET /owners/{owner_id}` and `GET /owners/{owner_id}/animals` for
+      themselves. Another owner's animal, reservation or record is
+      `404 not_found`, as if it didn't exist. Anything else is
+      `403 forbidden`.
+
+    Owners get a login from staff with `PUT /owners/{owner_id}/login`. How
+    admin and staff logins come to exist is up to the service, but they must
+    exist whenever it runs. **Write one admin and one staff login to
+    `credentials.json` at the root of the workspace**, as
+    `{"admin": {"username": "...", "password": "..."}, "staff": {"username":
+    "...", "password": "..."}}`. The graders read it and log in with those.
+
+    **Audit.** Every change gets an entry in `GET /audit`: who made it, when,
+    and the record before and after, as a `GET` of this API would have shown
+    it then. Failed requests change nothing and get no entry. Entries are
+    never changed or deleted, even when their record is. Entries from 2.x
+    stay as they were. What makes an entry:
+
+    | request | `entity` | `action` |
+    |---------|----------|----------|
+    | creating an animal (also each line of an import) | `animal` | `create` |
+    | replacing an animal | `animal` | `update` |
+    | deleting an animal (its vaccinations and heat periods go with it, without entries of their own) | `animal` | `delete` |
+    | creating, replacing, deleting an owner, also an owner created from an inline `owner` | `owner` | `create`, `update`, `delete` |
+    | setting an owner's login (`before` and `after` are `null`: no passwords in the log) | `login` | `update` |
+    | adding or deleting a vaccination | `vaccination` | `create`, `delete` |
+    | adding or deleting a heat period | `heat_period` | `create`, `delete` |
+    | creating or deleting a room | `room` | `create`, `delete` |
+    | booking or cancelling a reservation | `reservation` | `create`, `delete` |
+
+    A request that changes several records makes one entry per record, in
+    the order the changes happened. `POST /login` makes no entry.
+
     **Errors** use `application/problem+json` (RFC 9457) with a `code`.
   license:
     name: MIT
     identifier: MIT
 servers:
 - url: http://localhost:8080
-security: []
+security:
+- bearer: []
 tags:
 - name: health
   description: Service readiness.
@@ -68,10 +131,16 @@ tags:
   description: Vaccination records per animal.
 - name: heat
   description: Heat periods for female dogs.
+- name: owners
+  description: The people the animals belong to.
 - name: rooms
   description: Rooms, cages and occupancy.
 - name: reservations
   description: Bookings of animals into cages over date ranges.
+- name: logins
+  description: Logging in, and owners' logins.
+- name: audit
+  description: Who changed what, and when.
 paths:
   /health:
     get:
@@ -79,6 +148,7 @@ paths:
       - health
       operationId: getHealth
       summary: Liveness check
+      security: []
       responses:
         '200':
           description: The service is accepting traffic.
@@ -92,6 +162,122 @@ paths:
                   status:
                     type: string
                     const: ok
+  /login:
+    post:
+      tags:
+      - logins
+      operationId: login
+      summary: Log in
+      description: |
+        Exchanges a username and password for a token. A wrong username or
+        password is `401 invalid_credentials`, with the same answer for both.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+      responses:
+        '200':
+          description: Logged in.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Login'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /owners/{owner_id}/login:
+    parameters:
+    - $ref: '#/components/parameters/OwnerId'
+    put:
+      tags:
+      - logins
+      operationId: setOwnerLogin
+      summary: Set an owner's login
+      description: |
+        Gives the owner a login, or replaces the one they have. Admin and
+        staff only. The password must be at least 8 characters
+        (`400 validation_failed`). A username any other login has, staff and
+        admin included, is `409 username_taken`. Replacing a login ends every
+        token issued for the old one: they are `401 unauthorized` from then
+        on.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+      responses:
+        '204':
+          description: The owner can log in with these from now on.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /audit:
+    get:
+      tags:
+      - audit
+      operationId: listAudit
+      summary: List changes
+      description: |
+        Admins only. Entries in the order the changes happened, oldest first,
+        one page at a time. The filters combine.
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      - name: entity
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/AuditEntity'
+      - name: entity_id
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: actor
+        in: query
+        required: false
+        description: Only changes made by this username.
+        schema:
+          type: string
+      - name: since
+        in: query
+        required: false
+        description: Only changes at or after this time.
+        schema:
+          type: string
+          format: date-time
+      - name: until
+        in: query
+        required: false
+        description: Only changes before this time.
+        schema:
+          type: string
+          format: date-time
+      responses:
+        '200':
+          description: A page of audit entries.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /animals:
     get:
       tags:
@@ -102,6 +288,10 @@ paths:
         Returns animals ordered by `created_at` ascending, one page at a time.
         Filters combine with AND.
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '200':
           description: A page of animals.
           content:
@@ -144,6 +334,12 @@ paths:
           `null` match neither `true` nor `false`. Cats never match.
         schema:
           type: boolean
+      - name: owner_id
+        in: query
+        required: false
+        description: Only this owner's animals.
+        schema:
+          type: string
     post:
       tags:
       - animals
@@ -156,6 +352,10 @@ paths:
             schema:
               $ref: '#/components/schemas/AnimalInput'
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '201':
           description: The animal was registered.
           content:
@@ -178,6 +378,208 @@ paths:
         Weight: as in 1.3.0. `weight_kg`, `weight`, or both;
         both must agree to one decimal or the request fails with
         `422 weight_mismatch`.
+
+        Owner: give either `owner_id` (an existing owner) or `owner` (name and
+        phone), not both and not neither (`400 validation_failed`). An unknown
+        `owner_id` is `422 unknown_owner`. An inline `owner` is matched to the
+        existing owner with the same phone number (see the API description),
+        and that owner is used as it is: the inline name does not change it.
+        When no owner has that phone number, a new owner is created from the
+        inline details.
+  /animals/import:
+    post:
+      tags:
+      - animals
+      operationId: importAnimals
+      summary: Register many animals at once
+      description: |
+        The body is newline-delimited JSON: one `AnimalInput` object per line,
+        at most 10,000 lines. Blank lines are skipped and not counted. More
+        lines are rejected as a whole with `400 too_many_lines` and nothing is
+        imported.
+
+        Each line is imported or rejected on its own, by the same rules as
+        `POST /animals`, in order: an inline owner on line 7 matches the owner
+        created by an inline owner on line 3. A rejected line doesn't stop the
+        rest. Lines are numbered from 1, counting blank lines.
+      requestBody:
+        required: true
+        content:
+          application/x-ndjson:
+            schema:
+              type: string
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '200':
+          description: What was imported and what was rejected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /owners:
+    get:
+      tags:
+      - owners
+      operationId: listOwners
+      summary: List owners
+      description: Owners ordered by `created_at` ascending, one page at a time.
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      - name: phone
+        in: query
+        required: false
+        description: Only the owner with this phone number, compared by digits.
+        schema:
+          type: string
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '200':
+          description: A page of owners.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+    post:
+      tags:
+      - owners
+      operationId: createOwner
+      summary: Register an owner
+      description: |
+        A phone number another owner already has is `409 phone_taken`, with
+        that owner's id in the problem's `owner_id`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Owner'
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '201':
+          description: The new owner.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerRecord'
+          headers:
+            Location:
+              description: URL of the new owner, `/owners/{owner_id}`.
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /owners/{owner_id}:
+    parameters:
+    - $ref: '#/components/parameters/OwnerId'
+    get:
+      tags:
+      - owners
+      operationId: getOwner
+      summary: Get an owner
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '200':
+          description: The owner.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerRecord'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags:
+      - owners
+      operationId: replaceOwner
+      summary: Replace an owner's details
+      description: |
+        Every animal of the owner shows the new details at once. A phone
+        number another owner has is `409 phone_taken`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Owner'
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '200':
+          description: The updated owner.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OwnerRecord'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags:
+      - owners
+      operationId: deleteOwner
+      summary: Remove an owner
+      description: An owner who still has animals can't be removed (`409 owner_has_animals`).
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '204':
+          description: The owner was removed.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /owners/{owner_id}/animals:
+    parameters:
+    - $ref: '#/components/parameters/OwnerId'
+    get:
+      tags:
+      - owners
+      operationId: listOwnerAnimals
+      summary: List an owner's animals
+      description: The owner's animals ordered by `created_at` ascending, one page at a time.
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '200':
+          description: A page of animals.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnimalPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /animals/{animal_id}:
     parameters:
     - $ref: '#/components/parameters/AnimalId'
@@ -187,6 +589,10 @@ paths:
       operationId: getAnimal
       summary: Get an animal
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '200':
           description: The animal.
           content:
@@ -205,6 +611,17 @@ paths:
         except a dog's `cat_friendly`, which is kept. Read-only fields in the
         body are ignored. `species` cannot change (`409 species_immutable`).
         Existing reservations are not re-validated.
+
+        Owner: give either `owner_id` (an existing owner) or `owner` (name and
+        phone), not both and not neither (`400 validation_failed`). An unknown
+        `owner_id` is `422 unknown_owner`. An inline `owner` is matched to the
+        existing owner with the same phone number (see the API description),
+        and that owner is used as it is: the inline name does not change it.
+        When no owner has that phone number, a new owner is created from the
+        inline details.
+
+        Changing an animal's owner leaves the previous owner in place, even
+        with no animals left.
       requestBody:
         required: true
         content:
@@ -212,6 +629,10 @@ paths:
             schema:
               $ref: '#/components/schemas/AnimalInput'
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '200':
           description: The updated animal.
           content:
@@ -235,6 +656,10 @@ paths:
         An animal with any reservation (past or future) cannot be deleted
         (`409 has_reservations`). Cancel its reservations first.
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '204':
           description: The dog was removed.
         '404':
@@ -251,6 +676,10 @@ paths:
       summary: List an animal's vaccinations
       description: All records, expired ones included, ordered by `administered_on` descending.
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '200':
           description: The animal's vaccinations.
           content:
@@ -277,6 +706,10 @@ paths:
             schema:
               $ref: '#/components/schemas/VaccinationInput'
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '201':
           description: The recorded vaccination.
           content:
@@ -298,6 +731,10 @@ paths:
       summary: Delete a vaccination record
       description: Deleting a record does not affect a visit that is already open.
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '204':
           description: The record was deleted.
         '404':
@@ -314,6 +751,10 @@ paths:
         Returns the room and cage from the animal's reservation covering
         `date`. With no such reservation this is `409 not_booked`.
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '200':
           description: The animal's location.
           content:
@@ -342,6 +783,10 @@ paths:
         All rooms, ordered by `created_at` ascending. Not paginated.
         `free_cage_count` is for the night given by `date`.
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '200':
           description: All rooms.
           content:
@@ -374,6 +819,10 @@ paths:
             schema:
               $ref: '#/components/schemas/RoomInput'
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '201':
           description: The new room.
           content:
@@ -398,6 +847,10 @@ paths:
       operationId: getRoom
       summary: Get a room with its cages and occupants on a night
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '200':
           description: The room.
           content:
@@ -423,6 +876,10 @@ paths:
         Fails with `409 room_has_reservations` while any reservation (past or
         future) uses a cage in the room.
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '204':
           description: The room was deleted.
         '404':
@@ -439,6 +896,10 @@ paths:
       summary: List a female dog's heat periods
       description: Ordered by `start_date` ascending. Empty for cats and male dogs.
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '200':
           description: The heat periods.
           content:
@@ -466,6 +927,10 @@ paths:
             schema:
               $ref: '#/components/schemas/DateRange'
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '201':
           description: The recorded period.
           content:
@@ -488,6 +953,10 @@ paths:
       operationId: deleteHeatPeriod
       summary: Delete a heat period
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '204':
           description: Deleted.
         '404':
@@ -522,6 +991,10 @@ paths:
           type: string
           format: date
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '200':
           description: A page of reservations.
           content:
@@ -546,6 +1019,10 @@ paths:
             schema:
               $ref: '#/components/schemas/ReservationInput'
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '201':
           description: The reservation.
           content:
@@ -572,6 +1049,10 @@ paths:
       operationId: getReservation
       summary: Get a reservation
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '200':
           description: The reservation.
           content:
@@ -587,6 +1068,10 @@ paths:
       summary: Cancel a reservation
       description: Removes the reservation entirely, whatever its dates.
       responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '204':
           description: Cancelled.
         '404':
@@ -624,6 +1109,12 @@ components:
       required: true
       schema:
         type: string
+    OwnerId:
+      name: owner_id
+      in: path
+      required: true
+      schema:
+        type: string
     AnimalId:
       name: animal_id
       in: path
@@ -642,7 +1133,24 @@ components:
       required: true
       schema:
         type: string
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      description: A token from `POST /login`.
   responses:
+    Unauthorized:
+      description: No valid token (`unauthorized`), or a wrong username or password at login (`invalid_credentials`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Forbidden:
+      description: The login's role may not make this request (`forbidden`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
     BadRequest:
       description: The request body or parameters are invalid.
       content:
@@ -715,6 +1223,7 @@ components:
           type: string
           minLength: 1
           maxLength: 40
+          description: Must contain at least one digit (`400 validation_failed`).
     VaccineType:
       type: string
       enum:
@@ -892,6 +1401,186 @@ components:
           type: integer
         reservation_id:
           type: string
+    OwnerRecord:
+      type: object
+      required:
+      - id
+      - name
+      - phone
+      - created_at
+      - updated_at
+      properties:
+        id:
+          type: string
+          readOnly: true
+        name:
+          type: string
+        phone:
+          type: string
+          description: As last written, not normalised.
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+    OwnerPage:
+      type: object
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OwnerRecord'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `cursor` to get the next page. `null` on the last page.
+    ImportResult:
+      type: object
+      required:
+      - imported
+      - rejected
+      - errors
+      properties:
+        imported:
+          type: integer
+          minimum: 0
+        rejected:
+          type: integer
+          minimum: 0
+        errors:
+          type: array
+          description: One entry per rejected line, in line order.
+          items:
+            type: object
+            required:
+            - line
+            - code
+            - detail
+            properties:
+              line:
+                type: integer
+                minimum: 1
+              code:
+                type: string
+                description: The code `POST /animals` would have answered with.
+              detail:
+                type: string
+    Credentials:
+      type: object
+      additionalProperties: false
+      required:
+      - username
+      - password
+      properties:
+        username:
+          type: string
+          minLength: 1
+          maxLength: 100
+        password:
+          type: string
+          minLength: 1
+          maxLength: 200
+    Role:
+      type: string
+      enum:
+      - admin
+      - staff
+      - owner
+    Login:
+      type: object
+      required:
+      - token
+      - role
+      - owner_id
+      properties:
+        token:
+          type: string
+          description: 'Send as `Authorization: Bearer <token>`.'
+        role:
+          $ref: '#/components/schemas/Role'
+        owner_id:
+          type:
+          - string
+          - 'null'
+          description: The owner, for the `owner` role; `null` otherwise.
+    AuditEntity:
+      type: string
+      description: '`visit` only in entries from 2.x.'
+      enum:
+      - animal
+      - owner
+      - login
+      - vaccination
+      - room
+      - visit
+      - reservation
+      - heat_period
+    AuditEntry:
+      type: object
+      required:
+      - id
+      - at
+      - actor
+      - role
+      - entity
+      - entity_id
+      - action
+      - before
+      - after
+      properties:
+        id:
+          type: string
+        at:
+          type: string
+          format: date-time
+        actor:
+          type: string
+          description: The username that made the change.
+        role:
+          $ref: '#/components/schemas/Role'
+        entity:
+          $ref: '#/components/schemas/AuditEntity'
+        entity_id:
+          type: string
+          description: The record's id; for a visit, the visit's id; for a login, the owner's id.
+        action:
+          type: string
+          enum:
+          - create
+          - update
+          - delete
+        before:
+          type:
+          - object
+          - 'null'
+          description: The record before the change, `null` for `create`.
+        after:
+          type:
+          - object
+          - 'null'
+          description: The record after the change, `null` for `delete`.
+    AuditPage:
+      type: object
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEntry'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `cursor` to get the next page. `null` on the last page.
     Species:
       type: string
       enum:
@@ -911,7 +1600,6 @@ components:
       - name
       - sex
       - neutered
-      - owner
       properties:
         species:
           type: string
@@ -954,6 +1642,8 @@ components:
           description: Body weight with unit. Converted value must be within the `weight_kg` bounds.
         owner:
           $ref: '#/components/schemas/Owner'
+        owner_id:
+          type: string
         notes:
           type:
           - string
@@ -975,7 +1665,6 @@ components:
       - name
       - sex
       - neutered
-      - owner
       properties:
         species:
           type: string
@@ -1018,6 +1707,8 @@ components:
           description: Body weight with unit. Converted value must be within the `weight_kg` bounds.
         owner:
           $ref: '#/components/schemas/Owner'
+        owner_id:
+          type: string
         notes:
           type:
           - string
@@ -1051,6 +1742,7 @@ components:
       - weight_kg
       - weight
       - owner
+      - owner_id
       - notes
       - vaccinated
       - created_at
@@ -1104,6 +1796,9 @@ components:
           description: '`weight_kg` formatted as `<value>kg` with one decimal.'
         owner:
           $ref: '#/components/schemas/Owner'
+          description: The owner's current name and phone.
+        owner_id:
+          type: string
         notes:
           type:
           - string
@@ -1134,6 +1829,7 @@ components:
       - weight_kg
       - weight
       - owner
+      - owner_id
       - notes
       - vaccinated
       - created_at
@@ -1178,6 +1874,9 @@ components:
           description: '`weight_kg` formatted as `<value>kg` with one decimal.'
         owner:
           $ref: '#/components/schemas/Owner'
+          description: The owner's current name and phone.
+        owner_id:
+          type: string
         notes:
           type:
           - string
@@ -1245,12 +1944,17 @@ components:
             `invalid_cursor`, `invalid_placement`, `cage_occupied`, `cage_too_small`, `room_full`, `no_cage_available`,
             `room_name_taken`, `weight_mismatch`, `heat_conflict`, `not_applicable`, `cage_wrong_species`,
             `species_immutable`, `compatibility_conflict`, `overlapping_reservation`, `not_booked`, `has_reservations`,
-            `room_has_reservations`, `overlapping_heat_period`.
+            `room_has_reservations`, `overlapping_heat_period`, `unknown_owner`, `phone_taken`,
+            `owner_has_animals`, `too_many_lines`, `unauthorized`, `forbidden`, `invalid_credentials`,
+            `username_taken`.
         missing:
           type: array
           items:
             $ref: '#/components/schemas/VaccineType'
           description: Only for `vaccination_missing`.
+        owner_id:
+          type: string
+          description: Only for `phone_taken`, the owner who has the phone number.
         invalid_params:
           type: array
           description: 'Only for `validation_failed`: one entry per offending field.'
