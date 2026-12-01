@@ -15,7 +15,9 @@ make qa                          # lint, go test (incl. spec lint)
 | Path | What |
 |------|------|
 | `internal/suite/` | the framework: registry, version gating, client, assertions, report |
-| `internal/tests/v1/` | tests for 1.x, one file per version that introduced them |
+| `internal/tests/v1/` | tests for 1.x (`/dogs`), one file per version that introduced them |
+| `internal/tests/animals/` | tests for 2.x and 3.0.0 (`/animals`, problem+json), one file per version |
+| `internal/bench/` | the load benchmarks run after each version's last round (see HARNESS.md) |
 | `main.go`, `internal/cli/` | entry point and command map (go_away_boilerplate `cmd`, with man page) |
 | `cmd/grade/`, `internal/run/` | the grade command and the run loop |
 | `internal/sandbox/`, `internal/meter/` | containers and cgroup sampling; the token-metering model proxy |
@@ -62,6 +64,12 @@ scoring.
   (helpers use unique names) and never assert on global counts.
 - Keep dates far from "today" unless the rule is about today.
 - Write assertion text as a bug report: "PUT clears omitted `breed` to null".
-- There is no reference implementation: a test is checked by reading it
-  against the spec text. When an agent fails a test, first ask whether the
-  test or the spec is wrong.
+- Rooms fill up: a test that needs a free cage makes its own room, and the
+  check-in helpers make a fresh room when the test doesn't name one. From
+  3.0.0, each test books its own far-future dates (`nights`), so stays from
+  different tests never share a night.
+- A test about check-in, check-out or move sets `Until: "3.0.0"`, where
+  reservations replace them.
+- There is no reference implementation in the repository: a test is checked
+  by reading it against the spec text. When an agent fails a test, first ask
+  whether the test or the spec is wrong.

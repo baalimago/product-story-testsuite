@@ -6,13 +6,15 @@ Every run writes its numbers in a shape meant for analysis, and
 ```
 psts grade go claude-code          # -> results/go-claude-code-<time>/
 psts grade rust claude-code
-psts report results                # -> report/report.html + runs.csv, versions.csv, steps.csv
+psts report results                # -> report/report.html + runs.csv, versions.csv, steps.csv, bench.csv
 ```
 
 `report.html` is one self-contained page: a table of runs, totals per run
 (tokens, agent time, agent CPU, harness-reported cost) and lines across the
 spec versions (tokens so far, tokens per version, agent time, fix rounds,
-first-try pass rate, workspace lines, build time, service peak memory).
+first-try pass rate, workspace lines, build time, service peak memory) and,
+per benchmark scenario, p99 latency and service CPU per request across the
+versions.
 Colour is the language. The CSVs hold the same numbers for a notebook or a
 spreadsheet.
 
@@ -38,7 +40,8 @@ meaning or is removed, and `psts report` refuses a schema it doesn't know.
 A round is the agent's turn followed by grading: round 0 is the task, 1 and
 up are fix rounds. Each round has an `agent`, `build`, `start` and `test`
 row, in that order. A build or start that fails is followed directly by a
-`test` row with no tests passed.
+`test` row with no tests passed. The last round of a version from 1.1.0 on
+ends with a `bench` row (see [HARNESS.md](HARNESS.md#benchmarks)).
 
 | Field | Phases | Meaning |
 |-------|--------|---------|
@@ -47,11 +50,12 @@ row, in that order. A build or start that fails is followed directly by a
 | `started`, `seconds` | all | wall time |
 | `tokens_input`, `tokens_output`, `tokens_cache_write`, `tokens_cache_read`, `tokens_total` | agent | counted by the meter from the provider's `usage` |
 | `model_calls` | agent | calls through the meter |
-| `cpu_seconds`, `peak_mem_bytes`, `mem_gib_seconds` | agent, build, test | from the container's cgroup. `test` holds the service's totals over start and tests |
+| `cpu_seconds`, `peak_mem_bytes`, `mem_gib_seconds` | agent, build, test, bench | from the container's cgroup. `test` holds the service's totals over start and tests; `bench` what seeding and the benchmarks added |
 | `workspace_files`, `workspace_lines`, `workspace_bytes` | agent | tracked files after the turn, without `SPEC/`, `TASK.md`, `REPORT.md`; lines of text files only |
 | `harness_cost_usd`, `harness_turns` | agent | what the harness reports about itself, when it does (Claude Code does) |
 | `exit_code` | agent | the harness's exit status |
 | `tests_passed`, `tests_total`, `problems` | test | `problems` is the number of distinct root causes in the report |
+| `bench` | bench | one entry per scenario, fields below |
 | `detail` | any | why a phase failed or stopped |
 
 ## run.json
@@ -66,4 +70,22 @@ Totals: `tokens_*`, `model_calls`, `harness_cost_usd`, `agent_seconds`,
 `versions`, one per spec version: `passed`, `fix_rounds`,
 `first_try_passed`, `final_passed`, `tests_total`, `tokens_total`,
 `model_calls`, `harness_cost_usd`, `agent_seconds`, `agent_cpu_seconds`,
-`build_seconds`, `workspace_lines`, `service_peak_mem_bytes`.
+`build_seconds`, `workspace_lines`, `service_peak_mem_bytes`, `bench`.
+
+Benchmark load: `bench_rate`, `bench_warmup_seconds`, `bench_seconds`,
+`bench_animals` (`bench_rate` 0: benchmarks were off). Compare benchmark
+numbers only between runs with the same load and limits.
+
+## Benchmark entries
+
+One per scenario, in a `bench` row and in `versions[].bench`, and one row
+each in `bench.csv` (with `run`, `language`, `harness`, `model`, `version`).
+
+| Field | Meaning |
+|-------|---------|
+| `scenario`, `rate`, `seconds` | what ran: requests per second asked for, measured window |
+| `requests`, `errors`, `dropped` | requests measured; transport errors, timeouts and unexpected statuses; requests not sent because 512 were already in flight |
+| `rps` | successful responses per second |
+| `p50_ms`, `p90_ms`, `p99_ms`, `max_ms`, `mean_ms` | latency from when each request was due |
+| `cpu_seconds`, `mem_bytes` | the service's CPU time in the measured window, and memory in use at its end |
+| `statuses` | count per HTTP status (`error` for no response) |

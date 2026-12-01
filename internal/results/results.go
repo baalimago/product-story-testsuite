@@ -23,6 +23,7 @@ const (
 	PhaseBuild = "build"
 	PhaseStart = "start"
 	PhaseTest  = "test"
+	PhaseBench = "bench"
 )
 
 // Step is one line of steps.jsonl: one phase of one round of one version.
@@ -71,6 +72,9 @@ type Step struct {
 	TestsTotal  int `json:"tests_total"`
 	Problems    int `json:"problems"` // distinct root causes in the report
 
+	// Bench phases: one entry per scenario.
+	Bench []Bench `json:"bench,omitempty"`
+
 	Detail string `json:"detail,omitempty"`
 }
 
@@ -95,10 +99,15 @@ type Run struct {
 	BuildMemory    string            `json:"build_memory"`
 	ServiceCPUs    string            `json:"service_cpus"`
 	ServiceMemory  string            `json:"service_memory"`
-	Started        time.Time         `json:"started"`
-	Ended          time.Time         `json:"ended"`
-	Seconds        float64           `json:"seconds"`
-	Stopped        string            `json:"stopped,omitempty"`
+	// The benchmark load; BenchRate 0 means benchmarks were off.
+	BenchRate          int       `json:"bench_rate"`
+	BenchWarmupSeconds float64   `json:"bench_warmup_seconds"`
+	BenchSeconds       float64   `json:"bench_seconds"`
+	BenchAnimals       int       `json:"bench_animals"`
+	Started            time.Time `json:"started"`
+	Ended              time.Time `json:"ended"`
+	Seconds            float64   `json:"seconds"`
+	Stopped            string    `json:"stopped,omitempty"`
 
 	TokensInput      int64   `json:"tokens_input"`
 	TokensOutput     int64   `json:"tokens_output"`
@@ -130,6 +139,29 @@ type Version struct {
 	BuildSeconds    float64 `json:"build_seconds"`
 	WorkspaceLines  int64   `json:"workspace_lines"`
 	ServicePeakMem  int64   `json:"service_peak_mem_bytes"`
+	// Bench is the load benchmark after the version's last round.
+	Bench []Bench `json:"bench,omitempty"`
+}
+
+// Bench is one benchmark scenario against the service: a constant arrival
+// rate for a fixed time, after a warm-up. Latency counts from when a
+// request was due, so a service that falls behind shows it.
+type Bench struct {
+	Scenario   string           `json:"scenario"`
+	Rate       int              `json:"rate"`    // requests per second asked for
+	Seconds    float64          `json:"seconds"` // measured window
+	Requests   int64            `json:"requests"`
+	Errors     int64            `json:"errors"`  // transport errors, timeouts and unexpected statuses
+	Dropped    int64            `json:"dropped"` // not sent: too many requests already in flight
+	RPS        float64          `json:"rps"`     // successful responses per second
+	P50Ms      float64          `json:"p50_ms"`
+	P90Ms      float64          `json:"p90_ms"`
+	P99Ms      float64          `json:"p99_ms"`
+	MaxMs      float64          `json:"max_ms"`
+	MeanMs     float64          `json:"mean_ms"`
+	CPUSeconds float64          `json:"cpu_seconds"` // the service's CPU time during the measured window
+	MemBytes   int64            `json:"mem_bytes"`   // the service's memory in use at the end
+	Statuses   map[string]int64 `json:"statuses,omitempty"`
 }
 
 // Load reads run.json and steps.jsonl from a results directory.

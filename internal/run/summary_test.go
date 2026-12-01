@@ -1,6 +1,7 @@
 package run
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/baalimago/product-story-testsuite/internal/results"
@@ -14,13 +15,15 @@ func TestSummariseFoldsRounds(t *testing.T) {
 		{Phase: results.PhaseAgent, Round: 1, TokensTotal: 40, Seconds: 4, WorkspaceLines: 60},
 		{Phase: results.PhaseBuild, Round: 1, Seconds: 1},
 		{Phase: results.PhaseTest, Round: 1, OK: true, TestsPassed: 10, TestsTotal: 10, PeakMemBytes: 7},
+		{Phase: results.PhaseBench, Round: 1, OK: true, Bench: []results.Bench{{Scenario: "lookup", P99Ms: 4}}},
 	}
 	got := summarise("1.0.0", steps)
 	want := results.Version{
 		Version: "1.0.0", Passed: true, FixRounds: 1, FirstTryPassed: 3, FinalPassed: 10, TestsTotal: 10,
 		TokensTotal: 140, AgentSeconds: 14, BuildSeconds: 3, WorkspaceLines: 60, ServicePeakMem: 7,
+		Bench: []results.Bench{{Scenario: "lookup", P99Ms: 4}},
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %+v\nwant %+v", got, want)
 	}
 }

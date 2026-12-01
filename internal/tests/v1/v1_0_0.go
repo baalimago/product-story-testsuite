@@ -7,7 +7,7 @@ import (
 )
 
 func init() {
-	suite.Add(
+	add(
 		suite.Test{
 			ID: "v1/health/ok", Since: "1.0.0",
 			Title: "GET /health returns {\"status\":\"ok\"}",
@@ -232,6 +232,7 @@ func init() {
 			Rule:  "Check-in starts a new visit. `checked_out_at` is `null` while the visit is open; `checked_in` is true while the dog has an open visit.",
 			Run: func(t *suite.T) {
 				d := readyDog(t, nil)
+				ensureCage(t, nil)
 				r := t.Do("POST", dogPath(d["id"])+"/check-in", obj{"dropped_off_by": "Grace"})
 				t.Status(r, 201)
 				v := r.Obj(t)

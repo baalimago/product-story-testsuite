@@ -8,9 +8,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/baalimago/product-story-testsuite/internal/bench"
 	"github.com/baalimago/product-story-testsuite/internal/results"
 	"github.com/baalimago/product-story-testsuite/internal/sandbox"
 	"github.com/baalimago/product-story-testsuite/internal/status"
@@ -91,16 +94,26 @@ func (r *runner) grade(ctx context.Context, it *status.Item, v suite.Version, ro
 		phase.Done(false, firstLine(err.Error()))
 		return res, err
 	}
-	var test results.Step
+	var test, benched results.Step
+	var atTestEnd sandbox.Usage
 	defer func() {
-		// The test row holds the service's totals over start and tests.
+		// The test row holds the service's totals over start and tests; the
+		// bench row what the benchmark added on top.
 		u := svc.Remove()
 		r.watch(nil, "")
 		res.Usage = u
-		if test.Phase != "" {
+		if test.Phase == "" {
+			return
+		}
+		if benched.Phase == "" {
 			setUsage(&test, u)
 			r.step(test)
+			return
 		}
+		setUsage(&test, atTestEnd)
+		r.step(test)
+		setUsage(&benched, sandbox.Usage{CPU: u.CPU - atTestEnd.CPU, PeakMem: u.PeakMem, MemTime: u.MemTime - atTestEnd.MemTime})
+		r.step(benched)
 	}()
 	if err := waitHealthy(ctx, svc.BaseURL, r.cfg.Wait); err != nil {
 		if ctx.Err() != nil {
@@ -155,7 +168,83 @@ func (r *runner) grade(ctx context.Context, it *status.Item, v suite.Version, ro
 	}
 	phase.Done(res.passed(), detail)
 	r.board.Feed("psts  tests: " + detail)
+
+	// The last round of a version is benchmarked, passing or not: the
+	// numbers sit next to the test results, which say how far to trust them.
+	if r.benchAt(v) && (res.passed() || round == r.cfg.Rounds) && svc.Running() {
+		atTestEnd = svc.Sampler.Usage()
+		benched = r.newStep(v, round, results.PhaseBench, time.Now())
+		var err error
+		benched.Bench, err = r.bench(ctx, it, v, svc)
+		benched.Seconds = time.Since(benched.Started).Seconds()
+		benched.OK = err == nil
+		if err != nil {
+			if ctx.Err() != nil {
+				return res, ctx.Err()
+			}
+			benched.Detail = firstLine(err.Error())
+		}
+	}
 	return res, nil
+}
+
+// benchAt says whether v gets benchmarked.
+func (r *runner) benchAt(v suite.Version) bool {
+	return r.cfg.Bench.Rate > 0 && len(bench.Applies(v)) > 0
+}
+
+// bench runs the benchmarks against the started service.
+func (r *runner) bench(ctx context.Context, it *status.Item, v suite.Version, svc *sandbox.Container) ([]results.Bench, error) {
+	var mu sync.Mutex
+	var last bench.Progress
+	phase := it.Begin(results.PhaseBench, func() string {
+		mu.Lock()
+		p := last
+		mu.Unlock()
+		switch {
+		case p.Scenario == "":
+			return ""
+		case p.Scenario == "seed":
+			return fmt.Sprintf("seeding · %s requests", status.Count(p.Done))
+		case !p.Measure:
+			return fmt.Sprintf("%s · warming up", p.Scenario)
+		}
+		return fmt.Sprintf("%s · %s requests · %d errors", p.Scenario, status.Count(p.Done), p.Errors)
+	})
+	r.board.Feed(fmt.Sprintf("psts  benchmark: %d req/s, %s per scenario (%s)", r.cfg.Bench.Rate, r.cfg.Bench.Duration, strings.Join(bench.Applies(v), ", ")))
+	usage := func() (time.Duration, int64) {
+		u := svc.Sampler.Usage()
+		return u.CPU, u.Mem
+	}
+	rows, err := bench.Run(ctx, svc.BaseURL, v, r.cfg.Bench, usage, func(p bench.Progress) {
+		mu.Lock()
+		last = p
+		mu.Unlock()
+	})
+	if err != nil {
+		phase.Done(false, firstLine(err.Error()))
+		r.board.Feed("psts  benchmark failed: " + firstLine(err.Error()))
+		return rows, err
+	}
+	var parts []string
+	for _, b := range rows {
+		line := fmt.Sprintf("%s p99 %s", b.Scenario, msF(b.P99Ms))
+		if b.Errors > 0 {
+			line += fmt.Sprintf(" (%d errors)", b.Errors)
+		}
+		parts = append(parts, line)
+		r.board.Feed(fmt.Sprintf("psts  %s: p50 %s · p99 %s · %.0f ok/s · %d errors · service CPU %.1fs",
+			b.Scenario, msF(b.P50Ms), msF(b.P99Ms), b.RPS, b.Errors, b.CPUSeconds))
+	}
+	phase.Done(true, strings.Join(parts, " · "))
+	return rows, nil
+}
+
+func msF(v float64) string {
+	if v < 10 {
+		return fmt.Sprintf("%.1fms", v)
+	}
+	return fmt.Sprintf("%.0fms", v)
 }
 
 func waitHealthy(ctx context.Context, baseURL string, d time.Duration) error {

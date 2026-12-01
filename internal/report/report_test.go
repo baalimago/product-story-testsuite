@@ -16,7 +16,7 @@ func sample() Data {
 		Runs: []results.Run{
 			{
 				Schema: 1, Run: "a", Language: "go", Harness: "claude-code", Started: at, TokensTotal: 1000, VersionsPassed: 1,
-				Versions: []results.Version{{Version: "1.0.0", Passed: true, TokensTotal: 400, TestsTotal: 10, FirstTryPassed: 10}, {Version: "1.1.0", TokensTotal: 600}},
+				Versions: []results.Version{{Version: "1.0.0", Passed: true, TokensTotal: 400, TestsTotal: 10, FirstTryPassed: 10}, {Version: "1.1.0", TokensTotal: 600, Bench: []results.Bench{{Scenario: "lookup", P99Ms: 3.2, Requests: 1000, CPUSeconds: 2}}}},
 			},
 			{
 				Schema: 1, Run: "b", Language: "rust", Harness: "claude-code", Started: at,
@@ -52,7 +52,7 @@ func TestHTMLHasEveryRunAndLanguage(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := b.String()
-	for _, want := range []string{"go · claude-code", "rust · claude-code", "Tokens so far", "<svg", "var(--s2)"} {
+	for _, want := range []string{"go · claude-code", "rust · claude-code", "Tokens so far", "Benchmark lookup: p99 latency", "<svg", "var(--s2)"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("page lacks %q", want)
 		}

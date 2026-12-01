@@ -1,0 +1,318 @@
+// Package bench measures how fast a graded service is. After the last
+// round of a version, the service gets seeded through its public API and
+// then driven at a constant arrival rate, one scenario at a time. The
+// numbers are data for comparing solutions, not a pass/fail gate.
+//
+// Scenarios are cumulative: one introduced at a version runs at every
+// later version too, adapted to that version's URLs and shapes, so a later
+// change that slows an old hot path shows up.
+package bench
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/baalimago/product-story-testsuite/internal/results"
+	"github.com/baalimago/product-story-testsuite/internal/suite"
+)
+
+// Config is the load. The same Config must be used for runs that are
+// compared; run.json records it.
+type Config struct {
+	Rate     int           // requests per second, per scenario
+	Warmup   time.Duration // load before measuring starts, per scenario
+	Duration time.Duration // measured load, per scenario
+	Animals  int           // animals seeded before the scenarios
+	Timeout  time.Duration // per request; a timeout counts as an error
+}
+
+// Default is the load psts grade uses unless told otherwise.
+func Default() Config {
+	return Config{Rate: 200, Warmup: 10 * time.Second, Duration: 30 * time.Second, Animals: 2000, Timeout: 2 * time.Second}
+}
+
+// Usage reads the service's CPU time and memory in use, for the CPU each
+// scenario costs. It may be nil.
+type Usage func() (cpu time.Duration, mem int64)
+
+// Applies lists the scenarios that run at v.
+func Applies(v suite.Version) []string {
+	var out []string
+	for _, sc := range scenarios {
+		if v.AtLeast(sc.since) {
+			out = append(out, sc.name)
+		}
+	}
+	return out
+}
+
+// Progress is what a running benchmark reports for a live display.
+type Progress struct {
+	Scenario string // "seed" while seeding
+	Done     int64  // requests completed in this scenario or seed
+	Errors   int64
+	Measure  bool // false during warm-up
+}
+
+// Run seeds the service at baseURL and runs every scenario for v. Seeding
+// failures are returned as errors; request errors during a scenario are
+// counted in its result.
+func Run(ctx context.Context, baseURL string, v suite.Version, cfg Config, usage Usage, progress func(Progress)) ([]results.Bench, error) {
+	if len(Applies(v)) == 0 {
+		return nil, nil
+	}
+	if progress == nil {
+		progress = func(Progress) {}
+	}
+	w := newWorld(baseURL, v, cfg)
+	if err := w.seed(ctx, progress); err != nil {
+		return nil, fmt.Errorf("seeding: %w", err)
+	}
+	var out []results.Bench
+	for i, sc := range scenarios {
+		if !v.AtLeast(sc.since) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		// Each scenario gets the same random sequence on every run, so runs
+		// in different languages see the same requests.
+		rng := rand.New(rand.NewPCG(uint64(i+1), 0x5eed))
+		out = append(out, drive(ctx, w, sc, cfg, rng, usage, progress))
+	}
+	return out, nil
+}
+
+// ---- driving load -----------------------------------------------------------
+
+// op is one request a scenario wants made.
+type op struct {
+	method, path string
+	body         any
+	ok           []int                         // statuses that are not errors
+	after        func(status int, body []byte) // sees the response, e.g. to keep a cursor
+}
+
+// maxInFlight caps concurrent requests. A request that would exceed it is
+// dropped and counted, rather than queued, so the arrival rate stays fixed.
+const maxInFlight = 512
+
+func drive(ctx context.Context, w *world, sc scenario, cfg Config, rng *rand.Rand, usage Usage, progress func(Progress)) results.Bench {
+	res := results.Bench{Scenario: sc.name, Rate: cfg.Rate, Seconds: cfg.Duration.Seconds(), Statuses: map[string]int64{}}
+	interval := time.Second / time.Duration(max(cfg.Rate, 1))
+	total := cfg.Warmup + cfg.Duration
+	var (
+		mu        sync.Mutex
+		lat       []time.Duration
+		done, bad atomic.Int64
+		measuring atomic.Bool
+		wg        sync.WaitGroup
+		cpu0      time.Duration
+	)
+	sem := make(chan struct{}, maxInFlight)
+	start := time.Now()
+	stopTick := make(chan struct{})
+	go func() {
+		t := time.NewTicker(500 * time.Millisecond)
+		defer t.Stop()
+		for {
+			select {
+			case <-stopTick:
+				return
+			case <-t.C:
+				progress(Progress{Scenario: sc.name, Done: done.Load(), Errors: bad.Load(), Measure: measuring.Load()})
+			}
+		}
+	}()
+	for i := 0; ; i++ {
+		intended := start.Add(time.Duration(i) * interval)
+		elapsed := intended.Sub(start)
+		if elapsed >= total {
+			break
+		}
+		if elapsed >= cfg.Warmup && !measuring.Load() {
+			measuring.Store(true)
+			done.Store(0)
+			bad.Store(0)
+			if usage != nil {
+				cpu0, _ = usage()
+			}
+		}
+		if d := time.Until(intended); d > 0 {
+			select {
+			case <-ctx.Done():
+			case <-time.After(d):
+			}
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		o := sc.next(w, rng)
+		measure := measuring.Load()
+		select {
+		case sem <- struct{}{}:
+		default:
+			if measure {
+				mu.Lock()
+				res.Dropped++
+				mu.Unlock()
+			}
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			status, body, err := w.do(ctx, o)
+			// Latency counts from when the request was due, not when it was
+			// sent, so a stalled service can't hide its queue.
+			d := time.Since(intended)
+			failed := err != nil || !slices.Contains(o.ok, status)
+			if err == nil && o.after != nil {
+				o.after(status, body)
+			}
+			done.Add(1)
+			if failed {
+				bad.Add(1)
+			}
+			if !measure {
+				return
+			}
+			key := fmt.Sprint(status)
+			if err != nil {
+				key = "error"
+			}
+			mu.Lock()
+			lat = append(lat, d)
+			res.Requests++
+			if failed {
+				res.Errors++
+			}
+			res.Statuses[key]++
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	close(stopTick)
+	if usage != nil {
+		cpu1, mem := usage()
+		res.CPUSeconds, res.MemBytes = (cpu1 - cpu0).Seconds(), mem
+	}
+	slices.Sort(lat)
+	if n := len(lat); n > 0 {
+		var sum time.Duration
+		for _, d := range lat {
+			sum += d
+		}
+		pct := func(p float64) float64 { return ms(lat[min(n-1, int(p*float64(n)))]) }
+		res.P50Ms, res.P90Ms, res.P99Ms, res.MaxMs = pct(0.50), pct(0.90), pct(0.99), ms(lat[n-1])
+		res.MeanMs = ms(sum / time.Duration(n))
+	}
+	if res.Seconds > 0 {
+		res.RPS = float64(res.Requests-res.Errors) / res.Seconds
+	}
+	return res
+}
+
+func ms(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
+
+// ---- the world the scenarios work on ------------------------------------------
+
+type world struct {
+	base   string // service root
+	v      suite.Version
+	cfg    Config
+	client *http.Client
+
+	animals  string // "/dogs" or "/animals"
+	seeded   []*animal
+	ready    []*animal // vaccinated: allowed in
+	rooms    []string
+	churn    []*animal // a pool that is checked in and out (booked and cancelled)
+	cursorMu sync.Mutex
+	cursors  []string
+}
+
+type animal struct {
+	id      string
+	species string
+	busy    atomic.Bool
+	in      bool   // checked in (before 3.0.0)
+	booking string // its churn reservation (3.0.0)
+}
+
+func newWorld(base string, v suite.Version, cfg Config) *world {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConns, tr.MaxIdleConnsPerHost = maxInFlight, maxInFlight
+	w := &world{base: strings.TrimRight(base, "/"), v: v, cfg: cfg, client: &http.Client{Transport: tr, Timeout: cfg.Timeout}, animals: "/dogs"}
+	if v.AtLeast("2.0.0") {
+		w.animals = "/animals"
+	}
+	return w
+}
+
+func (w *world) do(ctx context.Context, o op) (int, []byte, error) {
+	var body io.Reader
+	if o.body != nil {
+		body = strings.NewReader(mustJSON(o.body))
+	}
+	req, err := http.NewRequestWithContext(ctx, o.method, w.base+o.path, body)
+	if err != nil {
+		return 0, nil, err
+	}
+	if o.body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := w.client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, b, err
+}
+
+func (w *world) animalPath(id string) string { return w.animals + "/" + id }
+
+func (w *world) keepCursor(c string) {
+	w.cursorMu.Lock()
+	defer w.cursorMu.Unlock()
+	if len(w.cursors) < 200 {
+		w.cursors = append(w.cursors, c)
+	}
+}
+
+func (w *world) cursor(rng *rand.Rand) string {
+	w.cursorMu.Lock()
+	defer w.cursorMu.Unlock()
+	if len(w.cursors) == 0 {
+		return ""
+	}
+	return w.cursors[rng.IntN(len(w.cursors))]
+}
+
+// grab takes a churn animal no other request is using, or nil.
+func (w *world) grab(rng *rand.Rand) *animal {
+	n := len(w.churn)
+	if n == 0 {
+		return nil
+	}
+	off := rng.IntN(n)
+	for i := range n {
+		a := w.churn[(off+i)%n]
+		if a.busy.CompareAndSwap(false, true) {
+			return a
+		}
+	}
+	return nil
+}
+
+func pick[T any](rng *rand.Rand, xs []T) T { return xs[rng.IntN(len(xs))] }

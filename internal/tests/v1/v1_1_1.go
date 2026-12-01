@@ -9,7 +9,7 @@ import (
 const weightRule = "`weight_kg` is body weight in kilograms, greater than 0 and at most 120, rounded to one decimal place (half away from zero) in responses. `null` when unknown."
 
 func init() {
-	suite.Add(
+	add(
 		weightRoundTrip("stored", 12.5, 12.5),
 		weightRoundTrip("rounds-down", 12.34, 12.3),
 		weightRoundTrip("rounds-up", 12.36, 12.4),

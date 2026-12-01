@@ -5,9 +5,10 @@ kennel (dog daycare) API that evolves through 10 versioned OpenAPI specs.
 
 An agent receives spec `1.0.0` and builds an implementation in a given
 language. It then receives each later spec in turn and adapts its
-implementation until the hidden test suite (and, at checkpoints, the load
-benchmark) passes again. For every step we record tokens used, wall time and
-resources (CPU time, memory-time, disk).
+implementation until the hidden test suite passes again. For every step we
+record tokens used, wall time and resources (CPU time, memory-time, disk),
+and from 1.1.0 a load benchmark of the finished service (latency and CPU per
+request), so solutions can be compared on speed as well as cost.
 
 - [`docs/ROADMAP.md`](docs/ROADMAP.md): the 10 versions and the benchmark checkpoints
 - [`docs/HARNESS.md`](docs/HARNESS.md): `psts grade <language> <harness>`, the run that takes an agent through the story

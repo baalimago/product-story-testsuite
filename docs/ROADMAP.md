@@ -28,21 +28,24 @@ real changelog would be, which is the only "migration guide" the agent gets.
 
 ## Benchmarks
 
-Correctness tests run at every step. On top of that, selected versions carry a
-load benchmark with hard latency limits. Failing the limit fails the step,
-just like a failing test.
+Correctness tests run at every step. On top of that, from the checkpoints
+below, the service is load benchmarked after each version's last round. The
+benchmarks are data for comparing solutions (which one is fastest, and at
+what CPU cost), not a gate: they never fail a version. How they run and
+what is recorded: [HARNESS.md](HARNESS.md#benchmarks).
 
-**Tooling.** [k6](https://k6.io/), driven from outside the implementation's
-container, so it is language-agnostic. The implementation runs with fixed
-resource limits (proposed: 2 vCPU, 1 GiB RAM) so results are comparable
-across languages and agents.
+**Tooling.** A load generator built into psts, driving the service over
+HTTP from outside its container, so it is language-agnostic. The service
+runs with fixed resource limits (2 vCPU, 1 GiB RAM by default) so results
+are comparable across languages and agents.
 
-**Shape of a run.** Seed data through the public API, warm up for 30 s, then
-drive a constant arrival rate for 2 min. A run passes when the latency
-percentile stays under the limit and fewer than 0.1 % of requests fail.
+**Shape of a run.** Seed data through the public API, warm up, then drive a
+constant arrival rate. The defaults (2000 animals, 200 req/s, 10 s warm-up,
+30 s measured) keep a full run short; the original proposal below is the
+target once the numbers are calibrated against first real runs.
 
-**Checkpoints** (numbers are starting proposals, to be calibrated against a
-first real runs before they are frozen):
+**Checkpoints** (seed and load are the original proposals; the limits are
+reference points for reading the results, not pass marks):
 
 | At version | Scenario | Seed | Load | Limit |
 |------------|----------|------|------|-------|
@@ -53,11 +56,12 @@ first real runs before they are frozen):
 
 **Benchmarks are cumulative.** Once a benchmark is introduced it is re-run at
 every later step (adapted to that version's URLs and shapes), so a change that
-regresses an earlier hot path fails just as a regressed test would.
+slows an earlier hot path shows up in the numbers.
 
 ## Plan
 
 1. Roadmap (this document). ✅
 2. Conventions doc plus the `1.0.0` baseline spec. ✅
 3. Specs `1.1.0` to `3.0.0`, each with `CHANGES.md`, all linted. ✅
-4. Review the series, then design the hidden test suite and the k6 scenarios.
+4. Review the series, then design the hidden test suite and the benchmark
+   scenarios. ✅

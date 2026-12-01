@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/baalimago/product-story-testsuite/internal/app"
+	"github.com/baalimago/product-story-testsuite/internal/bench"
 	"github.com/baalimago/product-story-testsuite/internal/harness"
 	"github.com/baalimago/product-story-testsuite/internal/meter"
 	"github.com/baalimago/product-story-testsuite/internal/results"
@@ -58,6 +59,7 @@ type Config struct {
 	AgentTimeout time.Duration
 	Service      sandbox.Limits
 	Build        sandbox.Limits
+	Bench        bench.Config // Rate 0 turns benchmarks off
 	BuildTimeout time.Duration
 	Wait         time.Duration
 	MaxProblems  int
@@ -178,6 +180,8 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 		AgentCPUs: r.cfg.Agent.CPUs, AgentMemory: r.cfg.Agent.Memory,
 		BuildCPUs: r.cfg.Build.CPUs, BuildMemory: r.cfg.Build.Memory,
 		ServiceCPUs: r.cfg.Service.CPUs, ServiceMemory: r.cfg.Service.Memory,
+		BenchRate: r.cfg.Bench.Rate, BenchWarmupSeconds: r.cfg.Bench.Warmup.Seconds(),
+		BenchSeconds: r.cfg.Bench.Duration.Seconds(), BenchAnimals: r.cfg.Bench.Animals,
 		Started: time.Now().UTC(),
 		Images: map[string]string{
 			r.langImage:  sandbox.ImageID(ctx, r.langImage),
@@ -333,7 +337,11 @@ func (r *runner) version(ctx context.Context, it *status.Item, v suite.Version, 
 		if round > 0 {
 			tag = fmt.Sprintf("fix %d", round)
 		}
-		it.Plan(tag, results.PhaseAgent, results.PhaseBuild, results.PhaseStart, results.PhaseTest)
+		phases := []string{results.PhaseAgent, results.PhaseBuild, results.PhaseStart, results.PhaseTest}
+		if r.benchAt(v) {
+			phases = append(phases, results.PhaseBench)
+		}
+		it.Plan(tag, phases...)
 		if err := r.agent(ctx, it, v, round, prompt); err != nil {
 			return summary(), err
 		}
@@ -534,6 +542,8 @@ func summarise(version string, steps []results.Step) results.Version {
 			}
 		case results.PhaseBuild:
 			vr.BuildSeconds += s.Seconds
+		case results.PhaseBench:
+			vr.Bench = s.Bench
 		case results.PhaseTest:
 			if s.Round == 0 {
 				vr.FirstTryPassed = s.TestsPassed

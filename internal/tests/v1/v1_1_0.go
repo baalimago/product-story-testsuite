@@ -10,7 +10,7 @@ import (
 const vaccinatedRule = "A dog is fully vaccinated when, for each of `rabies`, `dhpp` and `bordetella`, it has at least one vaccination record whose `expires_on` is today (UTC) or later."
 
 func init() {
-	suite.Add(
+	add(
 		// ---- pagination --------------------------------------------------
 		suite.Test{
 			ID: "v1/dogs/list/paginated-envelope", Since: "1.1.0",

@@ -23,6 +23,8 @@ for version in -from .. -to:
     test     hidden tests over HTTP; report to reports/<v>-r<round>.md
     while tests fail and rounds are left:
         REPORT.md + the fix prompt -> agent -> build -> start -> test
+    bench    after the last round: seed through the API, then load at a
+             fixed rate, one scenario at a time (from 1.1.0)
 write run.json and the summary
 ```
 
@@ -47,7 +49,42 @@ fix rounds does not stop the run: the next version starts from it, and
 each version is scored separately.
 
 The default range is the first spec up to the newest version that has tests
-(versions after it would be graded by nothing new).
+(versions after it would be graded by nothing new). Every version, 1.0.0 to
+3.0.0, has tests.
+
+## Benchmarks
+
+After a version's last round, passing or not, the same running service is
+benchmarked, so solutions can be compared on speed and not only on
+correctness. The numbers are data, not a gate: a slow service does not fail
+a version. They sit next to the test results, which say how far to trust
+them (a service that skips half the rules can be fast).
+
+The load generator is part of psts (Go, no extra tool). It seeds the
+service through its public API (`-bench-animals`, default 2000, a fixed
+random mix of species, sexes, weights, heat and friendliness, 80%
+vaccinated; rooms of 20 mixed cages from 1.2.0; heat periods and 4000
+existing reservations at 3.0.0), then runs each scenario: a warm-up
+(`-bench-warmup`, 10s), then a constant arrival rate (`-bench-rate`, 200
+req/s) for `-bench-duration` (30s). Latency counts from when a request was
+due, not when it was sent, so a service that falls behind can't hide its
+queue. Requests and data come from fixed random seeds, so every run sees
+the same load. `-bench-rate 0` turns benchmarks off.
+
+| Scenario | From | Mix |
+|----------|------|-----|
+| `lookup` | 1.1.0 | filtered, paginated listing (following cursors); reads by id; check-in/out churn |
+| `rooms` | 1.2.0 | room list and room detail; animal location; churn |
+| `placement` | 2.2.0 | check-ins into a named room (species, heat and friendliness rules, many `409`s); filtered listing; room detail |
+| `reservations` | 3.0.0 | bookings of 1 to 30 nights against a full calendar; reservations by night and room; rooms by night |
+
+Scenarios are cumulative: one introduced at a version runs at every later
+version, adapted to its URLs and shapes (from 3.0.0, churn books and
+cancels instead of checking in and out). A `409` for a rule is an answer,
+not an error; errors are transport failures, timeouts (2s) and statuses the
+request should never get. Per scenario psts records p50, p90, p99, max and
+mean latency, successful responses per second, errors, and the CPU time the
+service spent, which gives CPU per request: the cost side of speed.
 
 ## Output
 
@@ -176,7 +213,6 @@ user afterwards.
 
 ## Open
 
-- Load benchmarks at checkpoint versions (vegeta), see `docs/ROADMAP.md`.
 - Egress allowlist for the agent container.
 - Disk use: workspace size and the agent container's writable layer.
 - `runsc` (gVisor) as an option for a stronger boundary.

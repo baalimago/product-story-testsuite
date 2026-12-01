@@ -11,9 +11,11 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/baalimago/product-story-testsuite/internal/bench"
 	"github.com/baalimago/product-story-testsuite/internal/run"
 	"github.com/baalimago/product-story-testsuite/internal/status"
 	// The test packages register their tests in init.
+	_ "github.com/baalimago/product-story-testsuite/internal/tests/animals"
 	_ "github.com/baalimago/product-story-testsuite/internal/tests/v1"
 )
 
@@ -46,6 +48,11 @@ func Command() *command {
 	fs.StringVar(&c.cfg.Build.Memory, "build-memory", "4g", "memory limit for ./build.sh")
 	fs.DurationVar(&c.cfg.BuildTimeout, "build-timeout", 10*time.Minute, "limit for ./build.sh")
 	fs.DurationVar(&c.cfg.Wait, "wait", 30*time.Second, "how long ./start.sh has to answer GET /health")
+	c.cfg.Bench = bench.Default()
+	fs.IntVar(&c.cfg.Bench.Rate, "bench-rate", c.cfg.Bench.Rate, "benchmark arrival rate, requests per second; 0 turns benchmarks off")
+	fs.DurationVar(&c.cfg.Bench.Duration, "bench-duration", c.cfg.Bench.Duration, "measured time per benchmark scenario")
+	fs.DurationVar(&c.cfg.Bench.Warmup, "bench-warmup", c.cfg.Bench.Warmup, "warm-up before each benchmark scenario is measured")
+	fs.IntVar(&c.cfg.Bench.Animals, "bench-animals", c.cfg.Bench.Animals, "animals seeded before the benchmarks")
 	fs.IntVar(&c.cfg.MaxProblems, "max-problems", 25, "cap on distinct problems in a report; 0 = all")
 	c.flagset = fs
 	return c
@@ -63,7 +70,10 @@ Runs the whole product story. For each spec version the agent, in its own
 container, gets SPEC/ and TASK.md in a git workspace and implements the
 change. The workspace is then built (./build.sh) and started (./start.sh) in
 fresh containers from the language image, and the hidden tests run. When
-tests fail the agent gets REPORT.md and up to -rounds fix rounds.
+tests fail the agent gets REPORT.md and up to -rounds fix rounds. After a
+version's last round the service is load benchmarked (from 1.1.0): seeded
+through its API, then driven at a fixed rate per scenario. Benchmarks are
+recorded for comparison and never fail a version.
 
 The agent's model traffic goes through a meter on the Docker bridge that
 holds the real credential (an API key, or a subscription token from
@@ -85,7 +95,9 @@ version passes.
 	-agent-cpus, -agent-memory, -agent-timeout   agent limits (default 4, 4g, 1h)
 	-build-cpus, -build-memory, -build-timeout   ./build.sh limits (default 4, 4g, 10m)
 	-cpus, -memory  graded service limits (default 2, 1g)
-	-build-timeout  limit for ./build.sh (default 10m)
+	-bench-rate     benchmark requests per second; 0 = no benchmarks (default 200)
+	-bench-warmup, -bench-duration   per scenario (default 10s, 30s)
+	-bench-animals  animals seeded before the benchmarks (default 2000)
 	-wait           time for GET /health to answer (default 30s)
 	-max-problems   cap on problems in a report (default 25)
 	-root           suite checkout (default .)`

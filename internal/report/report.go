@@ -60,7 +60,7 @@ func Load(dirs []string) (Data, error) {
 	return d, nil
 }
 
-// WriteCSVs writes runs.csv, versions.csv and steps.csv into dir.
+// WriteCSVs writes runs.csv, versions.csv, steps.csv and bench.csv into dir.
 func WriteCSVs(dir string, d Data) error {
 	var versions []versionRow
 	for _, r := range d.Runs {
@@ -68,7 +68,15 @@ func WriteCSVs(dir string, d Data) error {
 			versions = append(versions, versionRow{r.Run, r.Language, r.Harness, r.Model, v})
 		}
 	}
-	for name, rows := range map[string]any{"runs.csv": d.Runs, "versions.csv": versions, "steps.csv": d.Steps} {
+	var benches []benchRow
+	for _, r := range d.Runs {
+		for _, v := range r.Versions {
+			for _, b := range v.Bench {
+				benches = append(benches, benchRow{r.Run, r.Language, r.Harness, r.Model, v.Version, b})
+			}
+		}
+	}
+	for name, rows := range map[string]any{"runs.csv": d.Runs, "versions.csv": versions, "steps.csv": d.Steps, "bench.csv": benches} {
 		f, err := os.Create(filepath.Join(dir, name))
 		if err != nil {
 			return err
@@ -90,6 +98,15 @@ type versionRow struct {
 	Harness  string `json:"harness"`
 	Model    string `json:"model"`
 	results.Version
+}
+
+type benchRow struct {
+	Run      string `json:"run"`
+	Language string `json:"language"`
+	Harness  string `json:"harness"`
+	Model    string `json:"model"`
+	Version  string `json:"version"`
+	results.Bench
 }
 
 // writeCSV writes a slice of structs, one column per scalar json field;

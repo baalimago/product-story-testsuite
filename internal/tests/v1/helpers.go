@@ -12,6 +12,17 @@ import (
 
 type obj = map[string]any
 
+// add registers 1.x tests. /dogs is gone in 2.0.0, so a test without an
+// explicit Until stops there.
+func add(tests ...suite.Test) {
+	for i := range tests {
+		if tests[i].Until == "" {
+			tests[i].Until = "2.0.0"
+		}
+	}
+	suite.Add(tests...)
+}
+
 var seq atomic.Int64
 
 // uniq makes names unique per run so tests can find their own data even
@@ -85,7 +96,11 @@ func readyDog(t *suite.T, overrides obj) obj {
 	return d
 }
 
+// checkIn checks a dog in. From 1.2.0 every visit needs a free cage, and
+// other tests fill cages, so a check-in that doesn't ask for a place gets a
+// fresh room with room to spare.
 func checkIn(t *suite.T, id any, body any) obj {
+	ensureCage(t, body)
 	r := t.Do("POST", dogPath(id)+"/check-in", body)
 	t.Status(r, 201)
 	return r.Obj(t)
@@ -179,4 +194,53 @@ func parseTime(s any) (time.Time, bool) {
 	}
 	tm, err := time.Parse(time.RFC3339Nano, str)
 	return tm, err == nil
+}
+
+// ensureCage makes sure automatic placement can find a free large cage, from
+// 1.2.0 on, unless body already names a room or cage.
+func ensureCage(t *suite.T, body any) {
+	if t.Version().Before("1.2.0") {
+		return
+	}
+	if b, ok := body.(obj); ok && (b["room_id"] != nil || b["cage_id"] != nil) {
+		return
+	}
+	createRoom(t, "large", "large")
+}
+
+// createRoom makes a room with cages of the given sizes, numbered in order.
+func createRoom(t *suite.T, sizes ...string) obj {
+	cages := make([]any, 0, len(sizes))
+	for _, s := range sizes {
+		cages = append(cages, obj{"size": s})
+	}
+	r := t.Do("POST", "/rooms", obj{"name": uniq("Room"), "cages": cages})
+	t.Status(r, 201)
+	return r.Obj(t)
+}
+
+func roomPath(id any) string { return "/rooms/" + url.PathEscape(fmt.Sprint(id)) }
+
+// cage returns the room's cage with the given number (from 1).
+func cage(room obj, number int) obj {
+	cages, _ := room["cages"].([]any)
+	for _, c := range cages {
+		if m, ok := c.(obj); ok {
+			if n, _ := m["number"].(float64); int(n) == number {
+				return m
+			}
+		}
+	}
+	return obj{}
+}
+
+func getRoom(t *suite.T, id any) (*suite.Resp, obj) {
+	r := t.Do("GET", roomPath(id), nil)
+	t.Status(r, 200)
+	return r, r.Obj(t)
+}
+
+// placeIn checks a ready dog into a specific cage.
+func placeIn(t *suite.T, dogID any, c obj) obj {
+	return checkIn(t, dogID, obj{"cage_id": c["id"]})
 }

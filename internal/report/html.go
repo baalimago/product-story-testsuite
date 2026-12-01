@@ -52,12 +52,7 @@ func WriteHTML(w io.Writer, d Data) error {
 		page.Bars = append(page.Bars, barChart(b.title, items, b.fmt))
 	}
 
-	lines := []struct {
-		title      string
-		value      func(results.Version) float64
-		fmt        func(float64) string
-		cumulative bool
-	}{
+	lines := []lineSpec{
 		{"Tokens so far, by spec version", func(v results.Version) float64 { return float64(v.TokensTotal) }, countF, true},
 		{"Tokens per spec version", func(v results.Version) float64 { return float64(v.TokensTotal) }, countF, false},
 		{"Agent time per spec version", func(v results.Version) float64 { return v.AgentSeconds }, durF, false},
@@ -71,6 +66,32 @@ func WriteHTML(w io.Writer, d Data) error {
 		{"Lines in the workspace", func(v results.Version) float64 { return float64(v.WorkspaceLines) }, countF, false},
 		{"Build time", func(v results.Version) float64 { return v.BuildSeconds }, durF, false},
 		{"Service peak memory", func(v results.Version) float64 { return float64(v.ServicePeakMem) }, bytesF, false},
+	}
+	// Benchmarks: per scenario, how slow the slowest 1% of requests were and
+	// how much CPU the service spent per request.
+	for _, sc := range scenarios(d.Runs) {
+		find := func(v results.Version) (results.Bench, bool) {
+			for _, b := range v.Bench {
+				if b.Scenario == sc {
+					return b, true
+				}
+			}
+			return results.Bench{}, false
+		}
+		lines = append(lines,
+			lineSpec{"Benchmark " + sc + ": p99 latency (ms)", func(v results.Version) float64 {
+				if b, ok := find(v); ok {
+					return b.P99Ms
+				}
+				return math.NaN()
+			}, plainF, false},
+			lineSpec{"Benchmark " + sc + ": service CPU per request (ms)", func(v results.Version) float64 {
+				if b, ok := find(v); ok && b.Requests > 0 && b.CPUSeconds > 0 {
+					return 1000 * b.CPUSeconds / float64(b.Requests)
+				}
+				return math.NaN()
+			}, plainF, false},
+		)
 	}
 	for _, l := range lines {
 		var ss []series
@@ -99,6 +120,14 @@ func WriteHTML(w io.Writer, d Data) error {
 		page.Lines = append(page.Lines, lineChart(l.title, versions, ss, l.fmt))
 	}
 	return pageTmpl.Execute(w, page)
+}
+
+// lineSpec is one chart across the spec versions.
+type lineSpec struct {
+	title      string
+	value      func(results.Version) float64
+	fmt        func(float64) string
+	cumulative bool
 }
 
 type pageData struct {
@@ -243,6 +272,23 @@ func niceMax(v float64) float64 {
 		}
 	}
 	return 10 * p
+}
+
+// scenarios lists the benchmark scenarios in any run, in first-seen order.
+func scenarios(runs []results.Run) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, r := range runs {
+		for _, v := range r.Versions {
+			for _, b := range v.Bench {
+				if !seen[b.Scenario] {
+					seen[b.Scenario] = true
+					out = append(out, b.Scenario)
+				}
+			}
+		}
+	}
+	return out
 }
 
 func languages(runs []results.Run) []string {
