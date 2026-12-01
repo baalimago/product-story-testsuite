@@ -1,10 +1,13 @@
 package run
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/baalimago/product-story-testsuite/internal/results"
+	"github.com/baalimago/product-story-testsuite/internal/suite"
 )
 
 func TestSummariseFoldsRounds(t *testing.T) {
@@ -52,5 +55,33 @@ func TestSlowServiceFailsVersion(t *testing.T) {
 	)
 	if v := summarise("1.1.0", fixed); !v.Passed || v.TooSlow || v.SlowRounds != 1 || v.FixRounds != 1 {
 		t.Fatalf("a fix round that is fast enough should pass: %+v", v)
+	}
+}
+
+func TestResumeBySession(t *testing.T) {
+	out := t.TempDir()
+	os.MkdirAll(filepath.Join(out, "agent-state"), 0o755)
+	os.WriteFile(filepath.Join(out, "agent-state", "session"), []byte("x"), 0o644)
+	for _, c := range []struct {
+		session string
+		version string
+		round   int
+		want    bool
+	}{
+		{SessionRun, "2.0.0", 0, true}, {SessionRun, "1.1.0", 2, true},
+		{SessionMajor, "2.0.0", 0, false}, {SessionMajor, "2.0.0", 1, true}, {SessionMajor, "2.1.0", 0, true}, {SessionMajor, "1.1.1", 0, true},
+		{SessionVersion, "1.1.0", 0, false}, {SessionVersion, "1.1.0", 1, true},
+		{SessionTurn, "1.1.0", 0, false}, {SessionTurn, "1.1.0", 1, false},
+	} {
+		r := &runner{cfg: Config{Out: out, Session: c.session}}
+		r.harness.StateDir = "/psts-state"
+		if got := r.resume(suite.MustVersion(c.version), c.round); got != c.want {
+			t.Errorf("%s %s round %d: resume %v, want %v", c.session, c.version, c.round, got, c.want)
+		}
+	}
+	empty := &runner{cfg: Config{Out: t.TempDir(), Session: SessionRun}}
+	empty.harness.StateDir = "/psts-state"
+	if empty.resume(suite.MustVersion("1.1.0"), 1) {
+		t.Error("nothing to resume before the first turn")
 	}
 }

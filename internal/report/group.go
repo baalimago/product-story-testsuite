@@ -9,11 +9,11 @@ import (
 	"github.com/baalimago/product-story-testsuite/internal/results"
 )
 
-// Group is the runs of one language with one harness and model: the unit
-// that is compared. One run says little; a group's mean and spread say
-// more the more runs it has.
+// Group is the runs of one language with one harness, model and session
+// length: the unit that is compared. One run says little; a group's mean
+// and spread say more the more runs it has.
 type Group struct {
-	Name     string // "go · claude-code", plus the model when one was set
+	Name     string // "go · claude-code", plus the model and session when set
 	Language string
 	Slot     int // colour, by language
 	Index    int // place among the groups, for show/hide
@@ -25,10 +25,14 @@ func groupKey(r results.Run) string {
 	if r.Model != "" {
 		parts = append(parts, r.Model)
 	}
+	// Runs with different session lengths are different experiments.
+	if r.Session != "" {
+		parts = append(parts, "session per "+r.Session)
+	}
 	return strings.Join(parts, " · ")
 }
 
-// Groups splits the runs by language, harness and model, in that order.
+// Groups splits the runs by language, harness, model and session.
 func Groups(d Data) []Group {
 	langs := languages(d.Runs)
 	by := map[string]*Group{}

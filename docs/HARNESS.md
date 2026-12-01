@@ -39,13 +39,30 @@ agent's. The old spec is in the workspace's git history, and if the agent
 wants to keep copies of old specs elsewhere in the workspace, that is up to
 it.
 
-The agent is the same teammate throughout. Each turn runs in a new
-container, but the harness's own state (sessions, memory, settings) lives
-in one folder for the whole run (`state_dir` in `harness.json`, kept as
-`agent-state/` in the results), and every turn after the first continues
-the previous session (`resume_args`; `--continue` for Claude Code). So the
-agent remembers what it did for earlier versions and fix rounds, and its
-context, and with it the cache-read tokens, grows over the run.
+How much the agent remembers is `-session`. Each turn runs in a new
+container, but the harness's own state folder (settings, its own memory
+files) is kept for the whole run (`state_dir` in `harness.json`, kept as
+`agent-state/` in the results); what `-session` decides is whether a turn
+continues the previous conversation (`resume_args`; `--continue` for
+Claude Code):
+
+| `-session` | A new conversation | What the agent knows of earlier versions |
+|------------|--------------------|-------------------------------------------|
+| `major` (default) | at every major release: 1.0.0, 2.0.0, 3.0.0 | within a major, everything; across one, only the code, git history and any notes it left in the workspace |
+| `version` | at every spec version | only the code, git history and its notes |
+| `run` | once, at 1.0.0 | everything it did, until the harness compacts its context |
+| `turn` | at every turn, fix rounds too | only the workspace |
+
+Fix rounds continue their version's conversation, except with `turn`.
+
+With one session for the whole run, the first real runs ended 3.0.0 at 160k
+to 190k tokens of context: the whole story fit, so the agent never had to
+find its way around its own code again. `major` is the default: minor
+releases follow each other closely, but a major comes after time away,
+when nobody remembers the details and the code has to be read again. That
+re-reading is part of the measured cost.
+Runs with different `-session` values are separate groups in
+`psts report`.
 
 A version that still fails after its
 fix rounds does not stop the run: the next version starts from it, and

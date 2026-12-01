@@ -141,7 +141,8 @@ Totals: `tokens_*`, `model_calls`, `harness_cost_usd`, `agent_seconds`,
 `build_seconds`, `workspace_lines`, `service_peak_mem_bytes`, `service_crashes` (test and bench phases in which the service died, over all rounds), `slow_rounds` (rounds that failed the speed gate), `too_slow` (the last round did: the tests pass but the version fails), `bench`. `service_crashes` is also summed for the whole run.
 
 Repeats: `series` (shared by the runs of one `psts grade -runs N`) and
-`repeat` (1 to N).
+`repeat` (1 to N). `session`: how long an agent session lasted (`major`,
+`version`, `run` or `turn`; empty in runs from before the option, which were `run`).
 
 Benchmark load: `bench_rate`, `bench_warmup_seconds`, `bench_seconds`,
 `bench_animals` (`bench_rate` 0: benchmarks were off), and the speed gate:

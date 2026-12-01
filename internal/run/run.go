@@ -63,12 +63,26 @@ type Config struct {
 	BuildTimeout time.Duration
 	Wait         time.Duration
 	MaxProblems  int
+	// Session is how long one agent session lasts: SessionMajor (a new
+	// session at every major release, like the time between releases),
+	// SessionRun (the agent remembers the whole story), SessionVersion (a
+	// new session per spec version) or SessionTurn (no memory at all).
+	// Fix rounds continue their version's session, except with SessionTurn.
+	Session string
 	// Series names a set of repeated runs (psts grade -runs N) and Repeat
 	// is this run's place in it, from 1; both empty for a single run.
 	Series string
 	Repeat int
 	Of     int
 }
+
+// Session lengths.
+const (
+	SessionMajor   = "major"
+	SessionRun     = "run"
+	SessionVersion = "version"
+	SessionTurn    = "turn"
+)
 
 // Stop reasons.
 var (
@@ -188,7 +202,7 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 		BenchRate: r.cfg.Bench.Rate, BenchWarmupSeconds: r.cfg.Bench.Warmup.Seconds(),
 		BenchSeconds: r.cfg.Bench.Duration.Seconds(), BenchAnimals: r.cfg.Bench.Animals,
 		BenchTimeoutSeconds: r.cfg.Bench.Timeout.Seconds(), BenchMaxTimeoutPct: r.cfg.Bench.MaxTimeoutPct,
-		Series: r.cfg.Series, Repeat: r.cfg.Repeat,
+		Series: r.cfg.Series, Repeat: r.cfg.Repeat, Session: r.cfg.Session,
 		Started: time.Now().UTC(),
 		Images: map[string]string{
 			r.langImage:  sandbox.ImageID(ctx, r.langImage),
@@ -411,7 +425,7 @@ func (r *runner) agent(ctx context.Context, it *status.Item, v suite.Version, ro
 	}
 	c, err := sandbox.Run(ctx, sandbox.RunOpts{
 		Image: r.agentImage, Workspace: r.ws.dir, Mounts: mounts,
-		Cmd: r.harness.Argv(prompt, r.cfg.Model, r.hasState()),
+		Cmd: r.harness.Argv(prompt, r.cfg.Model, r.resume(v, round)),
 		Env: env, CPUs: r.cfg.Agent.CPUs, Memory: r.cfg.Agent.Memory,
 	})
 	if err != nil {
@@ -494,6 +508,23 @@ func (r *runner) agent(ctx context.Context, it *status.Item, v suite.Version, ro
 
 // stateDir holds the harness's own state (sessions, memory) for the run.
 func (r *runner) stateDir() string { return filepath.Join(r.cfg.Out, "agent-state") }
+
+// resume says whether this turn continues the previous session. The
+// harness's state folder (settings, its own memory files) is kept either
+// way; only the conversation starts over.
+func (r *runner) resume(v suite.Version, round int) bool {
+	switch r.cfg.Session {
+	case SessionTurn:
+		return false
+	case SessionVersion:
+		return round > 0 && r.hasState()
+	case SessionMajor:
+		if round == 0 && v.Minor == 0 && v.Patch == 0 {
+			return false
+		}
+	}
+	return r.hasState()
+}
 
 // hasState reports whether an earlier turn left harness state to continue.
 func (r *runner) hasState() bool {

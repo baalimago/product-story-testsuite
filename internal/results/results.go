@@ -118,7 +118,12 @@ type Run struct {
 	BenchMaxTimeoutPct  float64 `json:"bench_max_timeout_pct,omitempty"`
 	// Series is shared by runs started together with psts grade -runs N;
 	// Repeat is the run's place in it, from 1.
-	Series  string    `json:"series,omitempty"`
+	Series string `json:"series,omitempty"`
+	// Session is how long an agent session lasted: "major" (one per major
+	// release), "run" (the whole story), "version" (one per spec version)
+	// or "turn". Empty in runs
+	// from before the option, which were "run".
+	Session string    `json:"session,omitempty"`
 	Repeat  int       `json:"repeat,omitempty"`
 	Started time.Time `json:"started"`
 	Ended   time.Time `json:"ended"`

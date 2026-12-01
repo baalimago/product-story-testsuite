@@ -36,6 +36,7 @@ func Command() *command {
 	fs.StringVar(&c.cfg.Auth, "auth", "", "harness auth mode, e.g. api-key or subscription (default the first with a credential set)")
 	fs.Int64Var(&c.cfg.MaxTokens, "max-tokens", 0, "stop-loss: stop the run once this many tokens are used; 0 = no limit")
 	fs.IntVar(&c.runs, "runs", 1, "repeat the whole run this many times, for averages per language")
+	fs.StringVar(&c.cfg.Session, "session", run.SessionMajor, "how long an agent session lasts: major (new at each major release), version, run, or turn")
 	fs.IntVar(&c.cfg.Rounds, "rounds", 3, "fix rounds per version after failed tests")
 	fs.StringVar(&c.cfg.From, "from", "", "first spec version (default the first)")
 	fs.StringVar(&c.cfg.To, "to", "", "last spec version (default the newest one with tests)")
@@ -97,6 +98,11 @@ empty workspace and a fresh agent session, into <out>-1 ... <out>-N. One
 run says little about a language; psts report groups runs by language,
 harness and model and shows the average and spread.
 	-runs           repeat the run N times (default 1)
+	-session        major: a new agent session at each major release
+	                (1.0.0, 2.0.0, 3.0.0), as after time away (default);
+	                version: one per spec version; run: one for the whole
+	                story; turn: a new one every turn. Fix rounds continue
+	                their version's session, except with turn
 	-model          model passed to the harness (default the harness's own)
 	-auth           api-key or subscription (default the first whose variable is set)
 	-max-tokens     stop-loss on total tokens; 0 = no limit
@@ -133,6 +139,11 @@ func (c *command) Setup(context.Context) error {
 	c.cfg.Language, c.cfg.Harness = pos[0], pos[1]
 	if c.cfg.Rounds < 0 || c.cfg.MaxTokens < 0 {
 		return errors.New("-rounds and -max-tokens can't be negative")
+	}
+	switch c.cfg.Session {
+	case run.SessionMajor, run.SessionRun, run.SessionVersion, run.SessionTurn:
+	default:
+		return fmt.Errorf("-session must be major, version, run or turn, not %q", c.cfg.Session)
 	}
 	if c.runs < 1 {
 		return errors.New("-runs must be at least 1")
