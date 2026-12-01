@@ -16,6 +16,7 @@ A harness is the agent under test. Each folder holds:
 | `base_url_env` | env var the harness reads its API base URL from; set to the meter |
 | `auth` | list of `{name, env, header}` ways to authenticate. The real credential is read from `env` on the host and sent by the meter in `header` (`Bearer ` is added for `Authorization`); inside the container `env` holds a dummy. `-auth <name>` picks one; by default the first whose variable is set |
 | `env` | extra env vars for the container |
+| `feed` | how to read the harness's output for the live activity feed: `claude-stream-json`, or leave it out for plain lines |
 
 The agent runs as root in its own container, with the workspace mounted at `/workspace`. Its model traffic goes through the
 meter, which holds the real key and counts tokens.

@@ -39,21 +39,48 @@ The default range is the first spec up to the newest version that has tests
 What each file holds, field by field, and how to chart runs against each
 other: [`docs/RESULTS.md`](RESULTS.md).
 
-The terminal shows one live line, redrawn in place, and one line per finished
-phase:
+On a terminal the run is a dashboard, redrawn in place:
 
 ```
-✓ 1.0.0  agent       4m02s  812k tok  cpu 1m20s  peak 620Mi
-✓ 1.0.0  build         13s  cpu 36s  peak 377Mi
-✓ 1.0.0  start        0.2s  healthy
-✗ 1.0.0  test         0.4s  61/74 passed, 5 problems  cpu 0.3s  peak 9Mi
-⠹ 1.0.0  fix 1/3     1m12s of 7m40s │ 1.1M tok (40k in · 90k out · 960k cache) 22% │ cpu 31s · mem 410Mi/620Mi
+┌ psts · go × claude-code · default model ─────────────────────────── elapsed 50s ┐
+│ tokens 394,934 / 1,000,000  ██████▍░░░░░░░░░ 39%  ~$0.84                        │
+│   in 13.2k · out 51.7k · cache 330k read / 0 write · 11 calls                   │
+│ agent cpu     ▁▁▁▁   0% · mem 1Mi / 4Gi · agent cpu total 0.3s                  │
+├ plan ───────────────────────────────────────────────────────────────────────────┤
+│ ✓ setup     images built · meter up · auth subscription                       1.4s │
+│ ✓ 1.0.0     35/35 first try · 141.7k tok                                    21s │
+│ ⠹ 1.1.0     17/62 · fix 1 of 2                                              28s │
+│     ✓ agent   143.1k tok · 4 calls · cpu 0.1s                              8.2s │
+│     ✓ build   cpu 36s · peak mem 350Mi                                      13s │
+│     ✓ start   healthy                                                      0.2s │
+│     ✗ test    17/62 passed, 11 problems                                    0.2s │
+│     ⠹ agent   fix 1 · 110.1k tok · 3 calls                                 5.9s │
+│     ○ build (fix 1)  ○ start  ○ test                                            │
+│ ○ summary                                                                       │
+├ agent ──────────────────────────────────────────────────────────────────────────┤
+│ 08:45:54  Write main.go  +4                                                     │
+│ 08:45:55  Edit  handlers.go  +6 −3                                              │
+│ 08:45:56  Bash  go build ./... && go vet ./...                                  │
+│ 08:45:57  ↳ tool error                                                          │
+│ 08:45:57  "Fixing the vet warning, then the scripts."                           │
+└─────────────────────────────────────────────────────────────────────────────────┘
+
 ```
 
-The live line has the version and phase, the phase's time and the run's,
-tokens for the whole run (and the share of `-max-tokens`), and CPU and
-memory (now/peak) of the container running now. Without a terminal only
-the finished lines are printed.
+- **Top:** tokens for the whole run against `-max-tokens`, what the harness
+  reported spending, and the CPU (with a short history) and memory of the
+  container running now, plus the agent's CPU over the whole run.
+- **Plan:** every spec version from the start. The one in progress opens
+  into its phases (agent, build, start, test, and the same again per fix
+  round), each ticked with its time and result; tests count up live.
+  Finished versions fold to one line.
+- **Agent:** what the agent is doing, read from the harness's output
+  (`feed` in `harness.json`): files read and edited, commands run, what it
+  says. psts's own steps are marked `psts`, failing tests `✗`.
+
+Colours follow the meaning (green passed, red failed, yellow fix rounds and
+edits); `NO_COLOR=1` turns them off. Without a terminal, such as in CI or
+through a pipe, only one line per finished phase is printed.
 
 Results go to `results/<language>-<harness>-<time>/` (`-out`):
 

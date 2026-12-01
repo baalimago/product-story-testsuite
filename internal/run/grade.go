@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/baalimago/product-story-testsuite/internal/results"
 	"github.com/baalimago/product-story-testsuite/internal/sandbox"
+	"github.com/baalimago/product-story-testsuite/internal/status"
 	"github.com/baalimago/product-story-testsuite/internal/suite"
 )
 
@@ -28,15 +30,19 @@ func (g gradeResult) passed() bool { return g.Setup == "" && g.Summary.Failed ==
 // grade copies the workspace, builds it, starts it and runs the hidden tests
 // for v, recording a step for each phase. Only harness faults are returned
 // as errors; everything the agent caused ends up in the report.
-func (r *runner) grade(ctx context.Context, v suite.Version, round int) (res gradeResult, err error) {
+func (r *runner) grade(ctx context.Context, it *status.Item, v suite.Version, round int) (res gradeResult, err error) {
 	var report bytes.Buffer
+	var phase *status.Phase
+	tests := suite.Select(v, nil)
 	// setupFailed ends grading at a failed build or start: every test counts
 	// as failed, and the report explains the step.
 	setupFailed := func(s results.Step, step *sandbox.StepError) (gradeResult, error) {
-		r.status.Done(false, step.Msg)
+		phase.Done(false, step.Msg)
+		it.Begin(results.PhaseTest, nil).Done(false, fmt.Sprintf("0/%d · %s failed", len(tests), step.Step))
+		r.board.Feed(fmt.Sprintf("psts  %s failed: %s", step.Step, step.Msg))
 		suite.WriteSetupFailure(&report, v.String(), step.Step, step.Msg, step.Log)
 		res.Setup, res.Report = step.Step, report.String()
-		res.Summary = suite.Summary{Version: v.String(), Total: len(suite.Select(v, nil))}
+		res.Summary = suite.Summary{Version: v.String(), Total: len(tests)}
 		res.Summary.Failed = res.Summary.Total
 		s.Detail = step.Msg
 		r.step(s)
@@ -47,45 +53,49 @@ func (r *runner) grade(ctx context.Context, v suite.Version, round int) (res gra
 	}
 
 	start := time.Now()
-	r.status.Phase(v.String()+"  build", r.probe)
+	phase = it.Begin(results.PhaseBuild, nil)
 	dir, err := sandbox.Copy(r.ws.dir)
 	var step *sandbox.StepError
 	if errors.As(err, &step) {
 		return setupFailed(r.newStep(v, round, results.PhaseBuild, start), step)
 	}
 	if err != nil {
-		r.status.Done(false, err.Error())
+		phase.Done(false, firstLine(err.Error()))
 		return res, err
 	}
 	defer func() {
 		_ = sandbox.Chown(context.Background(), r.langImage, dir)
 		os.RemoveAll(dir)
 	}()
+	r.watch(nil, "build")
 	u, err := r.host.Build(ctx, r.langImage, dir, r.cfg.BuildTimeout)
+	r.watch(nil, "")
 	build := r.newStep(v, round, results.PhaseBuild, start)
 	setUsage(&build, u)
 	if errors.As(err, &step) {
 		return setupFailed(build, step)
 	}
 	if err != nil {
-		r.status.Done(false, err.Error())
+		phase.Done(false, firstLine(err.Error()))
 		return res, err
 	}
 	build.OK = true
 	r.step(build)
-	r.status.Done(true, usageLine(u))
+	phase.Done(true, usageLine(u))
 
 	start = time.Now()
-	r.status.Phase(v.String()+"  start", r.probe)
+	phase = it.Begin(results.PhaseStart, nil)
+	r.watch(nil, "service")
 	svc, err := r.host.Start(ctx, r.langImage, dir, r.cfg.Service, map[string]string{"SPEC_VERSION": v.String()})
 	if err != nil {
-		r.status.Done(false, err.Error())
+		phase.Done(false, firstLine(err.Error()))
 		return res, err
 	}
 	var test results.Step
 	defer func() {
 		// The test row holds the service's totals over start and tests.
 		u := svc.Remove()
+		r.watch(nil, "")
 		res.Usage = u
 		if test.Phase != "" {
 			setUsage(&test, u)
@@ -94,7 +104,7 @@ func (r *runner) grade(ctx context.Context, v suite.Version, round int) (res gra
 	}()
 	if err := waitHealthy(ctx, svc.BaseURL, r.cfg.Wait); err != nil {
 		if ctx.Err() != nil {
-			r.status.Done(false, "stopped")
+			phase.Done(false, "stopped")
 			return res, ctx.Err()
 		}
 		msg := fmt.Sprintf("./start.sh did not answer GET /health with 200 within %s", r.cfg.Wait)
@@ -106,16 +116,31 @@ func (r *runner) grade(ctx context.Context, v suite.Version, round int) (res gra
 	started := r.newStep(v, round, results.PhaseStart, start)
 	started.OK = true
 	r.step(started)
-	r.status.Done(true, "healthy")
+	phase.Done(true, "healthy")
 
 	start = time.Now()
-	r.status.Phase(v.String()+"  test", r.probe)
+	var ran, passed atomic.Int64
+	phase = it.Begin(results.PhaseTest, func() string {
+		n, p := ran.Load(), passed.Load()
+		return fmt.Sprintf("%d/%d run · %d passing · %d failing", n, len(tests), p, n-p)
+	})
 	env, err := suite.NewEnv(svc.BaseURL, filepath.Join(r.root.Specs, v.String(), "openapi.yaml"), v)
 	if err != nil {
-		r.status.Done(false, err.Error())
+		phase.Done(false, firstLine(err.Error()))
 		return res, err
 	}
-	res.Summary = suite.Summarise(v, suite.Run(env, suite.Select(v, nil)))
+	all := make([]suite.Result, 0, len(tests))
+	for _, tc := range tests {
+		rs := suite.Run(env, []suite.Test{tc})
+		all = append(all, rs...)
+		ran.Add(1)
+		if rs[0].Passed {
+			passed.Add(1)
+		} else {
+			r.board.Feed("✗ " + tc.ID + "  " + tc.Title)
+		}
+	}
+	res.Summary = suite.Summarise(v, all)
 	suite.WriteReport(&report, res.Summary, r.cfg.MaxProblems)
 	test = r.newStep(v, round, results.PhaseTest, start)
 	test.OK, test.TestsPassed, test.TestsTotal, test.Problems = res.Summary.Failed == 0, res.Summary.Passed, res.Summary.Total, len(res.Summary.Groups)
@@ -128,7 +153,8 @@ func (r *runner) grade(ctx context.Context, v suite.Version, round int) (res gra
 	if n := len(res.Summary.Groups); n > 0 {
 		detail += fmt.Sprintf(", %d problem%s", n, plural(n))
 	}
-	r.status.Done(res.passed(), detail)
+	phase.Done(res.passed(), detail)
+	r.board.Feed("psts  tests: " + detail)
 	return res, nil
 }
 

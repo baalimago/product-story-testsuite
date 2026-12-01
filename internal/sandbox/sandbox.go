@@ -4,12 +4,14 @@
 package sandbox
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -214,6 +216,34 @@ func (c *Container) Running() bool {
 func (c *Container) Logs(lines int) string {
 	out, _ := docker(context.Background(), "logs", "--tail", fmt.Sprint(lines), c.ID)
 	return string(out)
+}
+
+// Follow streams the container's output to fn, one line at a time, until
+// the container exits or is removed. The returned channel is closed when the
+// stream ends.
+func (c *Container) Follow(fn func(string)) <-chan struct{} {
+	done := make(chan struct{})
+	pr, pw := io.Pipe()
+	cmd := exec.Command("docker", "logs", "-f", c.ID)
+	cmd.Stdout, cmd.Stderr = pw, pw
+	go func() {
+		defer close(done)
+		sc := bufio.NewScanner(pr)
+		sc.Buffer(make([]byte, 64<<10), 16<<20)
+		for sc.Scan() {
+			fn(sc.Text())
+		}
+		_, _ = io.Copy(io.Discard, pr) // a line too long for the scanner
+	}()
+	if err := cmd.Start(); err != nil {
+		pw.Close()
+		return done
+	}
+	go func() {
+		_ = cmd.Wait()
+		pw.Close()
+	}()
+	return done
 }
 
 // Kill stops the container at once.

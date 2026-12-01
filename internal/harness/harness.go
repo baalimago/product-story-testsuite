@@ -20,6 +20,9 @@ type Config struct {
 	BaseURLEnv     string            `json:"base_url_env"`
 	Auth           []Auth            `json:"auth"`
 	Env            map[string]string `json:"env"`
+	// Feed is how to read the harness's output for the live activity feed:
+	// "claude-stream-json", or "" for plain lines.
+	Feed string `json:"feed"`
 }
 
 // Auth is one way to authenticate to the upstream. The real credential is
@@ -57,6 +60,9 @@ func Load(root, name string) (Harness, error) {
 		return Harness{}, fmt.Errorf("harness %q: harness.json has no command", name)
 	case h.Upstream == "" || h.BaseURLEnv == "" || len(h.Auth) == 0:
 		return Harness{}, fmt.Errorf("harness %q: harness.json needs upstream, base_url_env and auth", name)
+	}
+	if _, ok := feeds[h.Feed]; !ok {
+		return Harness{}, fmt.Errorf("harness %q: unknown feed %q", name, h.Feed)
 	}
 	for _, a := range h.Auth {
 		if a.Name == "" || a.Env == "" || a.Header == "" {

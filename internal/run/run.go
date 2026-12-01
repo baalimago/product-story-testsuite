@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -68,12 +69,15 @@ var (
 )
 
 type runner struct {
-	cfg    Config
-	root   Root
-	status *status.Printer
-	host   sandbox.Host
-	meter  *meter.Meter
-	ws     *workspace
+	cfg   Config
+	root  Root
+	board *status.Board
+	host  sandbox.Host
+	meter *meter.Meter
+	ws    *workspace
+
+	setupItem, summaryItem *status.Item
+	items                  map[string]*status.Item // by spec version
 
 	lang       sandbox.Language
 	harness    harness.Harness
@@ -83,20 +87,27 @@ type runner struct {
 	langName   string // how the task names the language, e.g. "Go 1.27"
 	agentImage string
 
-	mu      sync.Mutex
-	current *sandbox.Container
+	mu       sync.Mutex
+	current  *sandbox.Container
+	kind     string        // what current is: agent, build, service
+	agentCPU time.Duration // finished agent turns
+	cost     float64       // what the harness reported for finished turns
 
 	stepsFile *os.File
 	steps     []results.Step
 	rec       results.Run
 }
 
-// Run executes the whole run, printing progress to out. It returns
+// Run executes the whole run, showing progress on board. It returns
 // ErrBudget when the stop-loss fired and ErrNotPass when a version still
 // fails after its fix rounds.
-func Run(ctx context.Context, cfg Config, out *status.Printer) error {
-	r := &runner{cfg: cfg, root: cfg.Root, status: out}
+func Run(ctx context.Context, cfg Config, board *status.Board) error {
+	r := &runner{cfg: cfg, root: cfg.Root, board: board}
 	if err := r.load(); err != nil {
+		return err
+	}
+	vs, err := r.plan()
+	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
@@ -107,7 +118,7 @@ func Run(ctx context.Context, cfg Config, out *status.Printer) error {
 	defer r.meter.Close()
 	defer r.stepsFile.Close()
 
-	err := r.versions(ctx)
+	err = r.versions(ctx, vs)
 	if cause := context.Cause(ctx); errors.Is(cause, ErrBudget) {
 		err = ErrBudget
 	}
@@ -141,14 +152,18 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 		}
 	}
 
-	r.status.Phase("docker images", nil)
-	if err := r.lang.BuildImage(ctx); err != nil {
-		r.status.Done(false, "")
+	fail := func(p *status.Phase, err error) error {
+		p.Done(false, firstLine(err.Error()))
+		r.setupItem.Finish(false, "failed")
 		return err
 	}
+	images := r.setupItem.Begin("docker images", nil)
+	r.board.Feed("psts  building " + r.lang.Image + " and " + r.harness.Image(r.lang.Name))
+	if err := r.lang.BuildImage(ctx); err != nil {
+		return fail(images, err)
+	}
 	if err := r.harness.BuildImage(ctx, r.lang.Name, r.lang.Image); err != nil {
-		r.status.Done(false, "")
-		return err
+		return fail(images, err)
 	}
 	r.langImage, r.agentImage = r.lang.Image, r.harness.Image(r.lang.Name)
 	if r.langName = sandbox.Label(ctx, r.langImage, "psts.language"); r.langName == "" {
@@ -167,28 +182,41 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 			r.agentImage: sandbox.ImageID(ctx, r.agentImage),
 		},
 	}
-	r.status.Done(true, "built "+r.langImage+" and "+r.agentImage+" ("+r.rec.HarnessVersion+")")
+	images.Done(true, r.langImage+", "+r.agentImage)
+	if r.rec.HarnessVersion != "" {
+		r.board.Feed("psts  " + r.harness.Name + " " + r.rec.HarnessVersion)
+	}
 
+	mp := r.setupItem.Begin("meter", nil)
 	gw, err := sandbox.Gateway(ctx)
 	if err != nil {
-		return err
+		return fail(mp, err)
 	}
 	callLog, err := os.Create(filepath.Join(r.cfg.Out, "model-calls.jsonl"))
 	if err != nil {
 		return err
 	}
-	r.meter, err = meter.Start(gw+":0", meter.Config{
+	m, err := meter.Start(gw+":0", meter.Config{
 		Upstream: r.harness.Upstream, KeyHeader: auth.Header, Key: key,
 		MaxTokens: r.cfg.MaxTokens, Log: callLog,
 		OnLimit: func() { cancel(ErrBudget) },
 	})
 	if err != nil {
-		return err
+		return fail(mp, err)
 	}
+	r.mu.Lock()
+	r.meter = m
+	r.mu.Unlock()
+	mp.Done(true, m.URL()+" · auth "+auth.Name)
+	r.setupItem.Finish(true, "images built · meter up · auth "+auth.Name)
 	if r.stepsFile, err = os.Create(filepath.Join(r.cfg.Out, "steps.jsonl")); err != nil {
 		return err
 	}
-	r.host = sandbox.Host{Watch: r.watch}
+	r.host = sandbox.Host{Watch: func(c *sandbox.Container) {
+		r.mu.Lock()
+		r.current = c
+		r.mu.Unlock()
+	}}
 	r.ws, err = newWorkspace(ctx, filepath.Join(r.cfg.Out, "workspace"))
 	return err
 }
@@ -205,8 +233,8 @@ func (r *runner) harnessVersion(ctx context.Context) string {
 	return strings.TrimSpace(string(out))
 }
 
-// versions runs every spec version in turn.
-func (r *runner) versions(ctx context.Context) error {
+// plan picks the spec versions and lays the whole run out on the board.
+func (r *runner) plan() ([]suite.Version, error) {
 	from, to := suite.Version{}, suite.Version{Major: 1 << 30}
 	if latest, ok := suite.Latest(); ok {
 		to = latest
@@ -214,28 +242,46 @@ func (r *runner) versions(ctx context.Context) error {
 	var err error
 	if r.cfg.From != "" {
 		if from, err = suite.ParseVersion(r.cfg.From); err != nil {
-			return fmt.Errorf("-from: %w", err)
+			return nil, fmt.Errorf("-from: %w", err)
 		}
 	}
 	if r.cfg.To != "" {
 		if to, err = suite.ParseVersion(r.cfg.To); err != nil {
-			return fmt.Errorf("-to: %w", err)
+			return nil, fmt.Errorf("-to: %w", err)
 		}
 	}
 	vs, err := specVersions(r.root.Specs, from, to)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(vs) == 0 {
-		return fmt.Errorf("no spec versions between %s and %s", from, to)
+		return nil, fmt.Errorf("no spec versions between %s and %s", from, to)
 	}
+	model := r.cfg.Model
+	if model == "" {
+		model = "default model"
+	}
+	r.board.Title(fmt.Sprintf("psts · %s × %s · %s", r.lang.Name, r.harness.Name, model))
+	r.board.Meters(r.meters)
+	r.setupItem = r.board.Add("setup", "docker images, meter")
+	r.setupItem.Plan("", "docker images", "meter")
+	r.items = map[string]*status.Item{}
+	for _, v := range vs {
+		r.items[v.String()] = r.board.Add(v.String(), fmt.Sprintf("%d tests", len(suite.Select(v, nil))))
+	}
+	r.summaryItem = r.board.Add("summary", "")
+	return vs, nil
+}
+
+// versions runs every spec version in turn.
+func (r *runner) versions(ctx context.Context, vs []suite.Version) error {
 	allPassed := true
 	for i, v := range vs {
 		prev := ""
 		if i > 0 {
 			prev = vs[i-1].String()
 		}
-		vr, err := r.version(ctx, v, prev)
+		vr, err := r.version(ctx, r.items[v.String()], v, prev)
 		r.rec.Versions = append(r.rec.Versions, vr)
 		if err != nil {
 			return err
@@ -250,9 +296,11 @@ func (r *runner) versions(ctx context.Context) error {
 
 // version takes the agent through one spec version: the task, then fix
 // rounds while tests fail.
-func (r *runner) version(ctx context.Context, v suite.Version, prev string) (results.Version, error) {
+func (r *runner) version(ctx context.Context, it *status.Item, v suite.Version, prev string) (vr results.Version, err error) {
 	first := len(r.steps)
 	summary := func() results.Version { return summarise(v.String(), r.steps[first:]) }
+	defer func() { it.Finish(vr.Passed && err == nil, versionLine(vr, err)) }()
+	r.board.Feed("psts  spec " + v.String() + " → SPEC/, TASK.md")
 	data := PromptData{
 		Version: v.String(), PreviousVersion: prev, First: prev == "",
 		Language: r.langName, Rounds: r.cfg.Rounds,
@@ -274,14 +322,15 @@ func (r *runner) version(ctx context.Context, v suite.Version, prev string) (res
 
 	prompt := task
 	for round := 0; ; round++ {
-		label := v.String() + "  agent"
+		tag := ""
 		if round > 0 {
-			label = fmt.Sprintf("%s  fix %d/%d", v, round, r.cfg.Rounds)
+			tag = fmt.Sprintf("fix %d", round)
 		}
-		if err := r.agent(ctx, v, round, label, prompt); err != nil {
+		it.Plan(tag, results.PhaseAgent, results.PhaseBuild, results.PhaseStart, results.PhaseTest)
+		if err := r.agent(ctx, it, v, round, prompt); err != nil {
 			return summary(), err
 		}
-		g, err := r.grade(ctx, v, round)
+		g, err := r.grade(ctx, it, v, round)
 		if err != nil {
 			return summary(), err
 		}
@@ -293,6 +342,8 @@ func (r *runner) version(ctx context.Context, v suite.Version, prev string) (res
 		if g.passed() || round == r.cfg.Rounds {
 			return summary(), nil
 		}
+		it.Note(fmt.Sprintf("%d/%d · fix %d of %d", g.Summary.Passed, g.Summary.Total, round+1, r.cfg.Rounds))
+		r.board.Feed(fmt.Sprintf("psts  %d/%d passed → REPORT.md, fix round %d of %d", g.Summary.Passed, g.Summary.Total, round+1, r.cfg.Rounds))
 
 		data.Round = round + 1
 		if prompt, err = r.prompts.Fix(data); err != nil {
@@ -308,10 +359,13 @@ func (r *runner) version(ctx context.Context, v suite.Version, prev string) (res
 }
 
 // agent runs the harness once in a fresh container on the workspace.
-func (r *runner) agent(ctx context.Context, v suite.Version, round int, label, prompt string) error {
+func (r *runner) agent(ctx context.Context, it *status.Item, v suite.Version, round int, prompt string) error {
 	start := time.Now()
 	before, callsBefore := r.meter.Total()
-	r.status.Phase(label, r.probe)
+	phase := it.Begin(results.PhaseAgent, func() string {
+		t, calls := r.meter.Total()
+		return fmt.Sprintf("%s tok · %d calls", status.Count(sub(t, before).Total()), calls-callsBefore)
+	})
 	env := map[string]string{
 		r.harness.BaseURLEnv: r.meter.URL(),
 		r.auth.Env:           "psts-dummy-key",
@@ -324,22 +378,39 @@ func (r *runner) agent(ctx context.Context, v suite.Version, round int, label, p
 		Env: env, CPUs: r.cfg.Agent.CPUs, Memory: r.cfg.Agent.Memory,
 	})
 	if err != nil {
-		r.status.Done(false, "")
+		phase.Done(false, firstLine(err.Error()))
 		return err
 	}
-	r.watch(c)
+	r.watch(c, "agent")
+	followed := c.Follow(func(line string) {
+		for _, s := range r.harness.FeedLines(line) {
+			r.board.Feed(s)
+		}
+	})
 	actx, cancel := context.WithTimeout(ctx, r.cfg.AgentTimeout)
 	code, werr := c.Wait(actx)
 	cancel()
 	log := c.Logs(1_000_000)
 	_ = os.WriteFile(filepath.Join(r.cfg.Out, "logs", fmt.Sprintf("%s-r%d-agent.log", v, round)), []byte(log), 0o644)
 	u := c.Remove()
-	r.watch(nil)
+	select {
+	case <-followed:
+	case <-time.After(2 * time.Second):
+	}
+	cost, turns := harnessResult(log)
+	r.mu.Lock()
+	r.current, r.kind = nil, ""
+	r.agentCPU += u.CPU
+	r.cost += cost
+	r.mu.Unlock()
 
 	after, calls := r.meter.Total()
 	delta := sub(after, before)
 	ok := werr == nil && code == 0
-	detail := fmt.Sprintf("%s tok  %s", status.Count(delta.Total()), usageLine(u))
+	detail := fmt.Sprintf("%s tok · %d calls", status.Count(delta.Total()), calls-callsBefore)
+	if u.Available {
+		detail += " · cpu " + status.Duration(u.CPU)
+	}
 	why := ""
 	switch {
 	case errors.Is(context.Cause(ctx), ErrBudget):
@@ -352,9 +423,9 @@ func (r *runner) agent(ctx context.Context, v suite.Version, round int, label, p
 		why = fmt.Sprintf("exit %d", code)
 	}
 	if why != "" {
-		detail = why + "  " + detail
+		detail = why + " · " + detail
 	}
-	r.status.Done(ok, detail)
+	phase.Done(ok, detail)
 
 	s := r.newStep(v, round, results.PhaseAgent, start)
 	s.OK, s.ExitCode, s.Detail = ok, code, why
@@ -362,7 +433,7 @@ func (r *runner) agent(ctx context.Context, v suite.Version, round int, label, p
 	s.TokensCacheWrite, s.TokensCacheRead, s.TokensTotal = delta.CacheWrite, delta.CacheRead, delta.Total()
 	s.ModelCalls = calls - callsBefore
 	setUsage(&s, u)
-	s.HarnessCostUSD, s.HarnessTurns = harnessResult(log)
+	s.HarnessCostUSD, s.HarnessTurns = cost, turns
 
 	if ctx.Err() != nil {
 		r.step(s)
@@ -405,7 +476,11 @@ func harnessResult(log string) (float64, int64) {
 			Cost  float64 `json:"total_cost_usd"`
 			Turns int64   `json:"num_turns"`
 		}
-		if l := strings.TrimSpace(lines[i]); strings.HasPrefix(l, "{") && json.Unmarshal([]byte(l), &res) == nil {
+		l := strings.TrimSpace(lines[i])
+		if !strings.HasPrefix(l, "{") || !strings.Contains(l, `"num_turns"`) {
+			continue
+		}
+		if json.Unmarshal([]byte(l), &res) == nil {
 			return res.Cost, res.Turns
 		}
 	}
@@ -441,30 +516,97 @@ func summarise(version string, steps []results.Step) results.Version {
 	return vr
 }
 
-func (r *runner) watch(c *sandbox.Container) {
+// watch makes c the container the meters show; kind says what it is.
+func (r *runner) watch(c *sandbox.Container, kind string) {
 	r.mu.Lock()
-	r.current = c
+	r.current, r.kind = c, kind
 	r.mu.Unlock()
 }
 
-// probe is the live part of the status line: tokens so far, and the CPU and
-// memory of whatever container is running now.
-func (r *runner) probe() string {
-	t, _ := r.meter.Total()
-	s := fmt.Sprintf("│ %s tok (%s in · %s out · %s cache)",
-		status.Count(t.Total()), status.Count(t.Input), status.Count(t.Output), status.Count(t.CacheRead+t.CacheWrite))
-	if r.cfg.MaxTokens > 0 {
-		s += fmt.Sprintf(" %d%%", t.Total()*100/r.cfg.MaxTokens)
-	}
+// meters are the live totals on the board: tokens so far, and the CPU and
+// memory of whatever container runs now.
+func (r *runner) meters() status.Meters {
 	r.mu.Lock()
-	c := r.current
+	m, c, kind := r.meter, r.current, r.kind
+	out := status.Meters{Budget: r.cfg.MaxTokens, AgentCPU: r.agentCPU, CostUSD: r.cost}
 	r.mu.Unlock()
-	if c != nil {
-		u := c.Sampler.Usage()
-		if u.Available {
-			s += fmt.Sprintf(" │ cpu %s · mem %s/%s", status.Duration(u.CPU), status.Bytes(u.Mem), status.Bytes(u.PeakMem))
+	if m != nil {
+		t, calls := m.Total()
+		out.Tokens, out.Input, out.Output, out.CacheRead, out.CacheWrite, out.Calls = t.Total(), t.Input, t.Output, t.CacheRead, t.CacheWrite, calls
+	}
+	if c == nil {
+		return out
+	}
+	u := c.Sampler.Usage()
+	if !u.Available {
+		return out
+	}
+	out.Container, out.CPU, out.Mem = kind, u.CPU, u.Mem
+	switch kind {
+	case "agent":
+		out.MemLimit = memBytes(r.cfg.Agent.Memory)
+		out.AgentCPU += u.CPU
+	case "service":
+		out.MemLimit = memBytes(r.cfg.Service.Memory)
+	}
+	return out
+}
+
+// memBytes reads a docker memory limit such as 512m or 4g; 0 if unknown.
+func memBytes(s string) int64 {
+	s = strings.ToLower(strings.TrimSpace(s))
+	mult := int64(1)
+	if s != "" {
+		switch s[len(s)-1] {
+		case 'k':
+			mult = 1 << 10
+		case 'm':
+			mult = 1 << 20
+		case 'g':
+			mult = 1 << 30
+		}
+		if mult > 1 {
+			s = strings.TrimSuffix(s[:len(s)-1], "b")
+		} else {
+			s = strings.TrimSuffix(s, "b")
 		}
 	}
+	n, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return 0
+	}
+	return int64(n * float64(mult))
+}
+
+// versionLine is a finished version's line on the board.
+func versionLine(v results.Version, err error) string {
+	var s string
+	switch {
+	case v.TestsTotal == 0:
+		s = "no tests run"
+	case v.Passed && v.FixRounds == 0:
+		s = fmt.Sprintf("%d/%d first try", v.FinalPassed, v.TestsTotal)
+	case v.Passed:
+		s = fmt.Sprintf("%d/%d after %d fix%s", v.FinalPassed, v.TestsTotal, v.FixRounds, plurales(v.FixRounds))
+	default:
+		s = fmt.Sprintf("%d/%d after %d fix%s", v.FinalPassed, v.TestsTotal, v.FixRounds, plurales(v.FixRounds))
+	}
+	s += " · " + status.Count(v.TokensTotal) + " tok"
+	if err != nil {
+		s = "stopped: " + firstLine(err.Error()) + " · " + s
+	}
+	return s
+}
+
+func plurales(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "es"
+}
+
+func firstLine(s string) string {
+	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
 	return s
 }
 
@@ -472,7 +614,7 @@ func usageLine(u sandbox.Usage) string {
 	if !u.Available {
 		return ""
 	}
-	return fmt.Sprintf("cpu %s  peak %s", status.Duration(u.CPU), status.Bytes(u.PeakMem))
+	return fmt.Sprintf("cpu %s · peak mem %s", status.Duration(u.CPU), status.Bytes(u.PeakMem))
 }
 
 // finish writes run.json and prints the summary.
@@ -501,11 +643,13 @@ func (r *runner) finish(err error) {
 	if b, jerr := json.MarshalIndent(rec, "", "  "); jerr == nil {
 		_ = os.WriteFile(filepath.Join(r.cfg.Out, "run.json"), b, 0o644)
 	}
-	r.status.Println("")
-	writeSummary(r.status, *rec, r.cfg.Out)
+	r.summaryItem.Finish(err == nil, fmt.Sprintf("%d of %d versions pass · run.json written", rec.VersionsPassed, len(r.items)))
+	r.board.Close()
+	r.board.Println("")
+	writeSummary(r.board, *rec, r.cfg.Out)
 }
 
-func writeSummary(p *status.Printer, rec results.Run, out string) {
+func writeSummary(p *status.Board, rec results.Run, out string) {
 	for _, v := range rec.Versions {
 		how := "fails"
 		switch {
@@ -514,7 +658,8 @@ func writeSummary(p *status.Printer, rec results.Run, out string) {
 		case v.Passed:
 			how = fmt.Sprintf("passes after %d fix round%s", v.FixRounds, plural(v.FixRounds))
 		}
-		p.Println(fmt.Sprintf("  %-7s %-28s %3d/%-3d  first try %3d/%-3d  %7s tok", v.Version, how,
+		how = p.Paint(v.Passed, fmt.Sprintf("%-28s", how))
+		p.Println(fmt.Sprintf("  %-7s %s %3d/%-3d  first try %3d/%-3d  %7s tok", v.Version, how,
 			v.FinalPassed, v.TestsTotal, v.FirstTryPassed, v.TestsTotal, status.Count(v.TokensTotal)))
 	}
 	line := fmt.Sprintf("%d of %d versions pass in %s · %s tokens over %d calls · agent cpu %s",
@@ -522,7 +667,7 @@ func writeSummary(p *status.Printer, rec results.Run, out string) {
 		status.Count(rec.TokensTotal), rec.ModelCalls,
 		status.Duration(time.Duration(rec.AgentCPUSeconds*float64(time.Second))))
 	if rec.Stopped != "" {
-		line = "Stopped: " + rec.Stopped + ". " + line
+		line = p.Paint(false, "Stopped: "+rec.Stopped+".") + " " + line
 	}
 	p.Println(line)
 	p.Println("Results: " + out)

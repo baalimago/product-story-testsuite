@@ -1,5 +1,5 @@
 {
-  "command": ["claude", "-p", "{prompt}", "--output-format", "json", "--dangerously-skip-permissions"],
+  "command": ["claude", "-p", "{prompt}", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"],
   "model_args": ["--model", "{model}"],
   "version_command": ["claude", "--version"],
   "upstream": "https://api.anthropic.com",
@@ -8,6 +8,7 @@
     {"name": "api-key", "env": "ANTHROPIC_API_KEY", "header": "x-api-key"},
     {"name": "subscription", "env": "CLAUDE_CODE_OAUTH_TOKEN", "header": "Authorization"}
   ],
+  "feed": "claude-stream-json",
   "env": {
     "DISABLE_AUTOUPDATER": "1",
     "IS_SANDBOX": "1"
