@@ -99,9 +99,9 @@ func TestFullBenchAtCheckpoints(t *testing.T) {
 			full = append(full, v.String())
 		}
 	}
-	// Scenarios start at 1.1.0, 1.2.0, 2.2.0 and 3.0.0; 1.4.0 and 2.3.0 end
+	// Scenarios start at 1.1.0, 1.2.0, 2.1.0 and 3.0.0; 1.4.0 and 2.3.0 end
 	// a major; 3.1.0 ends the run.
-	want := "1.1.0 1.2.0 1.4.0 2.2.0 2.3.0 3.0.0 3.1.0"
+	want := "1.1.0 1.2.0 1.4.0 2.1.0 2.3.0 3.0.0 3.1.0"
 	if got := strings.Join(full, " "); got != want {
 		t.Fatalf("full benchmarks at %s, want %s", got, want)
 	}
