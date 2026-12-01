@@ -42,6 +42,33 @@ type T struct {
 
 func (t *T) Version() Version { return t.env.Version }
 
+// Workspace is the service's source folder ("" when unknown).
+func (t *T) Workspace() string { return t.root().Workspace }
+
+// SetHeader sets a header every later request carries, in every test
+// (an empty value removes it).
+func (t *T) SetHeader(k, v string) {
+	e := t.root()
+	h := map[string]string{}
+	for hk, hv := range e.Header {
+		h[hk] = hv
+	}
+	if v == "" {
+		delete(h, k)
+	} else {
+		h[k] = v
+	}
+	e.Header = h
+}
+
+func (t *T) root() *Env {
+	e := t.env
+	for e.parent != nil {
+		e = e.parent
+	}
+	return e
+}
+
 func (t *T) record(f Failure) {
 	f.TestID = t.test.ID
 	if f.Rule == "" {

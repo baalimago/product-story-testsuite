@@ -38,6 +38,8 @@ type Config struct {
 	// of requests time out (or can't even be sent because too many are
 	// still waiting) makes the service too slow, and the version fails.
 	MaxTimeoutPct float64
+	// Header is sent with every request: the login, from 2.2.0.
+	Header map[string]string
 }
 
 // Default is the load psts grade uses unless told otherwise.
@@ -400,6 +402,9 @@ func (w *world) do(ctx context.Context, o op) (int, []byte, error) {
 	}
 	if o.body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range w.cfg.Header {
+		req.Header.Set(k, v)
 	}
 	resp, err := w.client.Do(req)
 	if err != nil {

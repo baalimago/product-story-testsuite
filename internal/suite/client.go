@@ -30,7 +30,10 @@ type Env struct {
 	// Header is sent with every request (a login token, say); a test's own
 	// headers win.
 	Header map[string]string
-	Spec   *openapi3.T
+	// Workspace is the service's source folder, for files the spec asks
+	// the agent to leave there (credentials.json).
+	Workspace string
+	Spec      *openapi3.T
 	// Prefix is put before every path: where an older API is mounted.
 	Prefix  string
 	router  routers.Router

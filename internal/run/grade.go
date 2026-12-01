@@ -172,6 +172,7 @@ func (r *runner) grade(ctx context.Context, it *status.Item, v suite.Version, ro
 		it.Begin(results.PhaseTest, nil).Done(false, firstLine(err.Error()))
 		return res, err
 	}
+	env.Workspace = dir
 	seq := []planned{}
 	for _, tc := range tests {
 		seq = append(seq, planned{Test: tc})
@@ -243,7 +244,7 @@ func (r *runner) grade(ctx context.Context, it *status.Item, v suite.Version, ro
 		benched = r.newStep(v, round, results.PhaseBench, time.Now())
 		var err error
 		var phase *status.Phase
-		benched.Bench, phase, err = r.bench(ctx, it, v, svc, db)
+		benched.Bench, phase, err = r.bench(ctx, it, v, svc, db, env.Header)
 		benched.Seconds = time.Since(benched.Started).Seconds()
 		if err != nil && ctx.Err() != nil {
 			return res, ctx.Err()
@@ -359,7 +360,10 @@ func (r *runner) fullBench(v suite.Version) bool {
 
 // bench runs the benchmarks against the started service. The caller ends
 // the returned phase, once it knows whether the service was fast enough.
-func (r *runner) bench(ctx context.Context, it *status.Item, v suite.Version, svc *sandbox.Container, db *sandbox.Postgres) ([]results.Bench, *status.Phase, error) {
+// header is the tests' login, which the load carries too.
+func (r *runner) bench(ctx context.Context, it *status.Item, v suite.Version, svc *sandbox.Container, db *sandbox.Postgres, header map[string]string) ([]results.Bench, *status.Phase, error) {
+	cfg := r.cfg.Bench
+	cfg.Header = header
 	var mu sync.Mutex
 	var last bench.Progress
 	phase := it.Begin(results.PhaseBench, func() string {
@@ -389,7 +393,7 @@ func (r *runner) bench(ctx context.Context, it *status.Item, v suite.Version, sv
 		u := svc.Sampler.Usage()
 		return u.CPU, u.Mem
 	}
-	seeded, err := bench.Seed(ctx, svc.BaseURL, v, r.cfg.Bench, func(p bench.Progress) {
+	seeded, err := bench.Seed(ctx, svc.BaseURL, v, cfg, func(p bench.Progress) {
 		mu.Lock()
 		last = p
 		mu.Unlock()
@@ -526,6 +530,7 @@ func (r *runner) durability(ctx context.Context, seq []planned, v suite.Version,
 		if err != nil {
 			return err
 		}
+		e.Header, e.Workspace = (*env).Header, (*env).Workspace // a login outlives a restart
 		*env = e
 		return nil
 	}
@@ -533,6 +538,9 @@ func (r *runner) durability(ctx context.Context, seq []planned, v suite.Version,
 	// the explanation in the report.
 	const rule = "The service is graded with a Postgres database at $DATABASE_URL. Its workspace is read-only to it and /tmp starts empty, so its data belongs in the database. Whatever the service acknowledged must survive it being killed at any moment (SIGKILL) and started again, and an upgrade to the next version."
 	var out []planned
+	for len(seq) > 0 && seq[0].Setup {
+		out, seq = append(out, seq[0]), seq[1:]
+	}
 	if m, ok := suite.MigrationTo(v); ok && r.migrated != nil {
 		state := r.migrated
 		out = append(out, planned{Test: suite.Test{

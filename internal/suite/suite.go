@@ -23,6 +23,9 @@ type Test struct {
 	Since string
 	// Until is the first version it no longer applies to (exclusive), or "".
 	Until string
+	// Setup tests run before all others, whatever the filter: logging in,
+	// say. Later tests rely on what they leave behind.
+	Setup bool
 	// Mount, when set, runs the test against an older API that a newer
 	// version still serves under a path prefix.
 	Mount *Mount
@@ -72,11 +75,16 @@ func Add(tests ...Test) {
 func Select(v Version, filter *regexp.Regexp) []Test {
 	var out []Test
 	for _, tc := range registry {
-		if tc.AppliesTo(v) && (filter == nil || filter.MatchString(tc.ID)) {
+		if tc.AppliesTo(v) && (tc.Setup || filter == nil || filter.MatchString(tc.ID)) {
 			out = append(out, tc)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Setup != out[j].Setup {
+			return out[i].Setup
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out
 }
 

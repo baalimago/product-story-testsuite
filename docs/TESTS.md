@@ -47,6 +47,12 @@ against `/v1`, checked against the 1.5.0 spec, with `t.Version()` reporting
 1.5.0. The v1 package's `add` sets this for every test without an explicit
 `Until`.
 
+A test with `Setup: true` runs before every other test of its version,
+whatever the filter, and what it leaves behind holds for the rest. From
+2.2.0, `v2/auth/admin-login` reads the agent's `credentials.json` from the
+workspace, logs in as admin and sets the token as a header on every later
+request (`t.SetHeader`), the durability restart and the benchmark included.
+
 ## What every test gets for free
 
 Every response is validated against that version's `openapi.yaml`
