@@ -38,7 +38,7 @@ func init() {
 			return map[string]string{
 				"closed": fmt.Sprint(v1["id"]), "closed_in": fmt.Sprint(v1["checked_in_at"]), "closed_out": fmt.Sprint(out["checked_out_at"]),
 				"closed_cage": fmt.Sprint(cage(room, 1)["id"]),
-				"open": fmt.Sprint(v2["id"]), "open_in": fmt.Sprint(v2["checked_in_at"]), "open_cage": fmt.Sprint(cage(room, 2)["id"]),
+				"open":        fmt.Sprint(v2["id"]), "open_in": fmt.Sprint(v2["checked_in_at"]), "open_cage": fmt.Sprint(cage(room, 2)["id"]),
 				"owner": fmt.Sprint(o["id"]), "user": l.Username, "password": l.Password,
 			}
 		},
