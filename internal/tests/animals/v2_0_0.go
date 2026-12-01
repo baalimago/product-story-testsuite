@@ -51,7 +51,9 @@ func init() {
 		},
 		badAnimal("no-species", "without species", obj{"species": nil}, "dog"),
 		badAnimal("bad-species", "with species bird", obj{"species": "bird"}, "dog"),
-		badAnimal("cat-in-heat", "a cat with in_heat", obj{"in_heat": false, "sex": "female", "neutered": false}, "cat"),
+		// 3.0.0 makes in_heat read-only and drops the prose rule, so the
+		// rejection is only specified before it.
+		until(badAnimal("cat-in-heat", "a cat with in_heat", obj{"in_heat": false, "sex": "female", "neutered": false}, "cat"), visits),
 		suite.Test{
 			ID: "v2/animals/put/species-immutable", Since: "2.0.0",
 			Title: "Changing an animal's species with PUT is 409 species_immutable",
@@ -359,6 +361,11 @@ func init() {
 			},
 		},
 	)
+}
+
+func until(t suite.Test, v string) suite.Test {
+	t.Until = v
+	return t
 }
 
 func badAnimal(slug, what string, over obj, species string) suite.Test {
