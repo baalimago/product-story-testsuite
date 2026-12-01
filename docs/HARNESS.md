@@ -60,7 +60,7 @@ The default range is the first spec up to the newest version that has tests
 Once a version's tests pass, the same running service is load tested. The
 benchmark is a **speed gate**: a service that can't keep up is too sluggish
 to ship, so if more than `-bench-max-timeouts` percent (default 1) of a
-scenario's requests get no response within `-bench-timeout` (default 2s),
+scenario's requests get no response within `-bench-timeout` (default 100ms),
 or seeding the data does, the version fails and the agent gets a fix round.
 Its `REPORT.md` then says which scenario timed out, how many requests, the
 latencies, what the scenario does, and the load and limits. The task prompt
@@ -94,7 +94,7 @@ the same load. `-bench-rate 0` turns benchmarks off.
 Scenarios are cumulative: one introduced at a version runs at every later
 version, adapted to its URLs and shapes (from 3.0.0, churn books and
 cancels instead of checking in and out). A `409` for a rule is an answer,
-not an error; errors are transport failures, timeouts (2s) and statuses the
+not an error; errors are transport failures, timeouts (100ms) and statuses the
 request should never get. Per scenario psts records p50, p90, p99, max and
 mean latency, successful responses per second, errors, and the CPU time the
 service spent, which gives CPU per request: the cost side of speed.

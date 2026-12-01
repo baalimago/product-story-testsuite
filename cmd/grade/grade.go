@@ -110,7 +110,7 @@ harness and model and shows the average and spread.
 	-bench-rate     benchmark requests per second; 0 = no benchmarks (default 200)
 	-bench-warmup, -bench-duration   per scenario (default 10s, 30s)
 	-bench-animals  animals seeded before the benchmarks (default 2000)
-	-bench-timeout  per request; slower counts as timed out (default 2s)
+	-bench-timeout  per request; slower counts as timed out (default 100ms)
 	-bench-max-timeouts   percent of requests that may time out (default 1)
 	-wait           time for GET /health to answer (default 30s)
 	-max-problems   cap on problems in a report (default 25)

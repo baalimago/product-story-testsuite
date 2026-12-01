@@ -40,7 +40,7 @@ type Config struct {
 
 // Default is the load psts grade uses unless told otherwise.
 func Default() Config {
-	return Config{Rate: 200, Warmup: 10 * time.Second, Duration: 30 * time.Second, Animals: 2000, Timeout: 2 * time.Second, MaxTimeoutPct: 1}
+	return Config{Rate: 200, Warmup: 10 * time.Second, Duration: 30 * time.Second, Animals: 2000, Timeout: 100 * time.Millisecond, MaxTimeoutPct: 1}
 }
 
 // Usage reads the service's CPU time and memory in use, for the CPU each
