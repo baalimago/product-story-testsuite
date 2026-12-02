@@ -1,0 +1,13 @@
+WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binaries under temporary dir "/tmp" (codex_home: AbsolutePathBuf("/tmp/claude-0/cxhome2"))
+Reading additional input from stdin...
+{"type":"thread.started","thread_id":"01a23658-b820-7260-bb57-14e33b85a00c"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for `gpt-fake` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."}}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_1","type":"command_execution","command":"/bin/bash -lc 'echo hi > f.txt && ls'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","command":"/bin/bash -lc 'echo hi > f.txt && ls'","aggregated_output":"f.txt\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"All done: wrote f.txt"}}
+{"type":"turn.completed","usage":{"input_tokens":2000,"cached_input_tokens":800,"cache_write_input_tokens":0,"output_tokens":100,"reasoning_output_tokens":20}}
+{"type":"item.completed","item":{"id":"item_3","type":"file_change","changes":[{"path":"/workspace/main.go","kind":"update"},{"path":"/workspace/store.go","kind":"add"}],"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_4","type":"command_execution","command":"/bin/bash -lc 'go test ./...'","aggregated_output":"FAIL","exit_code":1,"status":"failed"}}
+{"type":"item.completed","item":{"id":"item_5","type":"todo_list","items":[{"text":"a","completed":false}]}}
+{"type":"turn.failed","error":{"message":"stream disconnected"}}

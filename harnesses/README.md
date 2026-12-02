@@ -100,7 +100,8 @@ Test `Parse` against output captured from a real run of the harness.
 | Name | Status |
 |------|--------|
 | `claude-code` | done: API key or subscription (see below) |
-| `codex`, `pi`, `clai`, `opencode`, `deepseek` | folders reserved, not implemented yet |
+| `codex` | done: OpenAI API key; priced at list price |
+| `pi`, `clai`, `opencode`, `deepseek` | folders reserved, not implemented yet |
 
 ## Claude Code: API key or subscription
 
