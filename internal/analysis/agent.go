@@ -8,7 +8,70 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/baalimago/product-story-testsuite/internal/results"
 )
+
+// Models reads which models answered in a run, from every agent log in
+// logsDir: Claude Code's result events carry modelUsage with the cost per
+// model, its init event the model it started with. Most spent
+// first; nil when no log says.
+func Models(logsDir string) []results.ModelUse {
+	paths, _ := filepath.Glob(filepath.Join(logsDir, "*-agent.log"))
+	by := map[string]*results.ModelUse{}
+	use := func(m string) *results.ModelUse {
+		if by[m] == nil {
+			by[m] = &results.ModelUse{Model: m}
+		}
+		return by[m]
+	}
+	for _, p := range paths {
+		f, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 1<<20), 16<<20)
+		for sc.Scan() {
+			line := sc.Bytes()
+			if len(line) == 0 || line[0] != '{' {
+				continue
+			}
+			var ev struct {
+				Type       string `json:"type"`
+				Subtype    string `json:"subtype"`
+				Model      string `json:"model"`
+				ModelUsage map[string]struct {
+					CostUSD float64 `json:"costUSD"`
+				} `json:"modelUsage"`
+			}
+			if json.Unmarshal(line, &ev) != nil {
+				continue
+			}
+			switch {
+			case ev.Type == "system" && ev.Subtype == "init" && ev.Model != "":
+				use(ev.Model)
+			case ev.Type == "result":
+				for m, u := range ev.ModelUsage {
+					use(m).CostUSD += u.CostUSD
+				}
+			}
+		}
+		f.Close()
+	}
+	var out []results.ModelUse
+	for _, m := range by {
+		m.CostUSD = float64(int64(m.CostUSD*1e6+0.5)) / 1e6
+		out = append(out, *m)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CostUSD != out[j].CostUSD {
+			return out[i].CostUSD > out[j].CostUSD
+		}
+		return out[i].Model < out[j].Model
+	})
+	return out
+}
 
 // Agent is how the agent worked on one version, over all its rounds, read
 // from logs/<version>-r<round>-agent.log. Only Claude Code's stream-json

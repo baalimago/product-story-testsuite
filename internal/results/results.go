@@ -150,6 +150,25 @@ type Run struct {
 	VersionsPassed int       `json:"versions_passed"`
 	ServiceCrashes int       `json:"service_crashes"`
 	Versions       []Version `json:"versions"`
+
+	// Models are the models the harness reports having used, most spent
+	// first: what actually answered, whatever Model asked for.
+	Models []ModelUse `json:"models,omitempty"`
+}
+
+// ModelUse is one model's share of a run, as the harness reported it.
+type ModelUse struct {
+	Model   string  `json:"model"`
+	CostUSD float64 `json:"cost_usd"`
+}
+
+// MainModel is the model that did most of the work: the one most spent
+// on, else the one asked for, else "".
+func (r Run) MainModel() string {
+	if len(r.Models) > 0 {
+		return r.Models[0].Model
+	}
+	return r.Model
 }
 
 // Version is how one spec version went, summed over its rounds.

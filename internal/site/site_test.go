@@ -1,6 +1,7 @@
 package site
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,38 +45,72 @@ func sample() report.Data {
 }
 
 func TestBuild(t *testing.T) {
-	s := Build(sample(), []Release{{Version: "1.0.0", Kind: "major"}, {Version: "1.1.0", Kind: "minor"}}, time.Now())
-	if len(s.Versions) != 2 || len(s.Runs) != 3 || len(s.Langs) != 2 {
-		t.Fatalf("versions %v, runs %d, langs %d", s.Versions, len(s.Runs), len(s.Langs))
+	d := sample()
+	d.Runs[0].HarnessVersion = "2.1.333 (Claude Code)"
+	d.Runs[0].Models = []results.ModelUse{{Model: "claude-sonnet-5-5", CostUSD: 3}}
+	s := Build(d, []Release{{Version: "1.0.0", Kind: "major"}, {Version: "1.1.0", Kind: "minor"}, {Version: "2.0.0", Kind: "major"}}, time.Now())
+	if len(s.Tracks) != 1 || len(s.Runs) != 3 || len(s.Langs) != 2 {
+		t.Fatalf("tracks %+v, runs %d, langs %+v", s.Tracks, len(s.Runs), s.Langs)
+	}
+	// The track runs to its last version, not the story's.
+	if v := s.Tracks[0].Versions; len(v) != 2 || s.Tracks[0].Majors[0] != 0 {
+		t.Errorf("track versions %v, majors %v", v, s.Tracks[0].Majors)
 	}
 	// Rust's colour comes before Go's whatever the input order.
 	if s.Langs[0].Key != "rust" || s.Langs[1].Key != "go" {
-		t.Errorf("language order %s, %s", s.Langs[0].Key, s.Langs[1].Key)
+		t.Errorf("language order %+v", s.Langs)
 	}
-	rust := s.Langs[0]
-	if rust.Runs != 2 || rust.Complete != 1 || rust.Cost.Mean != 2 {
-		t.Errorf("rust: %+v; the stopped run must stay out of the means", rust)
-	}
-	var r1 Run
+	byName := map[string]Run{}
 	for _, r := range s.Runs {
-		if r.Name == "rust-1" {
-			r1 = r
-		}
+		byName[r.Name] = r
 	}
-	if c := r1.Cells[1]; c.Status != "slow" || c.Why != "seeding timed out at POST /animals/import" || c.CumCost != 2 {
+	if r := byName["go-1"]; r.Model != "claude-sonnet-5-5" || r.HarnessVersion != "2.1.333" || r.Passed != 2 || r.Cells[1].Status != "fixed" {
+		t.Errorf("go-1: %+v", r)
+	}
+	if c := byName["rust-1"].Cells[1]; c.Status != "slow" || c.Why != "seeding timed out at POST /animals/import" {
 		t.Errorf("rust-1 at 1.1.0: %+v", c)
 	}
-	if s.Runs[2].Cells[1].Status != "fixed" {
-		t.Errorf("go at 1.1.0: %+v", s.Runs[2].Cells[1])
+	if r := byName["rust-2"]; r.Complete || r.Cells[1].Status != "none" || r.Cells[0].Status != "failed" {
+		t.Errorf("rust-2: %+v", r)
 	}
-	if s.Releases[1].Fixed != 1 || s.Releases[1].Slow != 1 || s.Releases[0].Failed != 1 {
-		t.Errorf("releases: %+v", s.Releases)
+}
+
+func TestTracksSeparateStories(t *testing.T) {
+	d := sample()
+	d.Runs[1].Prompts = "v9"
+	if s := Build(d, nil, time.Now()); len(s.Tracks) != 2 {
+		t.Errorf("runs with different prompts share a track: %+v", s.Tracks)
 	}
-	if s.Findings.Cheapest.Key != "rust" || s.Findings.Furthest.Key != "go" || s.Findings.AllPassed != 1 {
-		t.Errorf("findings: %+v", s.Findings)
+}
+
+func TestArchive(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "go-1")
+	if err := os.MkdirAll(filepath.Join(src, "logs"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(s.Findings.Lead, "single complete run") {
-		t.Errorf("lead should warn about one run: %q", s.Findings.Lead)
+	run := sample().Runs[0]
+	b, _ := json.Marshal(run)
+	os.WriteFile(filepath.Join(src, "run.json"), b, 0o644)
+	os.WriteFile(filepath.Join(src, "steps.jsonl"), nil, 0o644)
+	os.WriteFile(filepath.Join(src, "logs", "1.0.0-r0-agent.log"), []byte(`{"type":"system","subtype":"init","model":"claude-sonnet-5-5"}
+{"type":"result","modelUsage":{"claude-sonnet-5-5":{"costUSD":1.5,"outputTokens":10},"claude-haiku-5-5":{"costUSD":0.01,"inputTokens":5}}}
+`), 0o644)
+	board := t.TempDir()
+	for range 2 {
+		if n, err := Archive(board, []string{filepath.Dir(src)}); err != nil || n != 1 {
+			t.Fatalf("archive: %d, %v", n, err)
+		}
+	}
+	got, _ := filepath.Glob(filepath.Join(board, "runs", "*", "run.json"))
+	if len(got) != 1 || !strings.HasSuffix(filepath.Dir(got[0]), "20261201-180000-go-1") {
+		t.Fatalf("archived %v", got)
+	}
+	r, _, err := results.Load(filepath.Dir(got[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.MainModel() != "claude-sonnet-5-5" || len(r.Models) != 2 || r.Models[0].CostUSD != 1.5 {
+		t.Errorf("models from logs: %+v", r.Models)
 	}
 }
 
@@ -99,13 +134,11 @@ func TestWriteAndStory(t *testing.T) {
 	if err := Write(dir, Build(sample(), story, time.Now())); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range Pages {
-		b, err := os.ReadFile(filepath.Join(dir, p.File))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(b), `id="psts-data"`) || !strings.Contains(string(b), "</html>") {
-			t.Errorf("%s is missing its data or is cut short", p.File)
-		}
+	b, err := os.ReadFile(filepath.Join(dir, "index.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `id="psts-data"`) || !strings.Contains(string(b), "</html>") || !strings.Contains(string(b), "<code>weight_kg</code>") {
+		t.Errorf("index.html is missing its data, the release notes, or is cut short")
 	}
 }

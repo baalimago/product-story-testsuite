@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/baalimago/product-story-testsuite/internal/analysis"
 	"github.com/baalimago/product-story-testsuite/internal/app"
 	"github.com/baalimago/product-story-testsuite/internal/bench"
 	"github.com/baalimago/product-story-testsuite/internal/harness"
@@ -829,6 +830,7 @@ func (r *runner) finish(err error) {
 		rec.AgentSeconds += v.AgentSeconds
 		rec.AgentCPUSeconds += v.AgentCPUSeconds
 	}
+	rec.Models = analysis.Models(filepath.Join(r.cfg.Out, "logs"))
 	switch {
 	case errors.Is(err, ErrBudget):
 		rec.Stopped = "token budget spent"

@@ -1,12 +1,14 @@
-// Package site builds the public website of the benchmark: what the
-// product story is, how a run is graded, and what the runs found, language
-// by language. It is a handful of static pages with their data inlined, so
-// the output directory can be opened from disk or served by anything.
+// Package site builds the public leaderboard of the benchmark: one static
+// page with the method drawn at the top and every run below it, filterable
+// by story, model, harness version and language. Runs accumulate in a
+// committed archive (see Archive), so the page grows as runs are added.
 package site
 
 import (
 	"math"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,268 +16,225 @@ import (
 	"github.com/baalimago/product-story-testsuite/internal/results"
 )
 
-// Repo is where the site links to for specs, docs and code.
+// Repo is where the page links to for specs, docs and code.
 const Repo = "https://github.com/baalimago/product-story-testsuite"
 
-// Site is everything the pages show.
+// Site is everything the page shows.
 type Site struct {
 	Generated time.Time
 	Repo      string
-	Releases  []Release
+	Releases  []Release // the story as it is in specs/ now
+	Setup     Setup     // the newest run's conditions, for the method picture
+	Tracks    []Track   // newest first
 	Langs     []Lang
 	Runs      []Run
-	Setup     Setup
-	Findings  Findings
-	// Versions is every version a run took on, oldest first.
-	Versions []string
 }
 
 // Release is one spec version of the story.
 type Release struct {
-	Version string
-	Kind    string // "major", "minor" or "patch"
-	Intro   string // the changelog's opening words, as the product team said it
-	Tests   int    // hidden tests at this version, as the runs saw them
-	// NewScenarios are the benchmark scenarios that start here.
-	NewScenarios []string
-	// How the runs did here.
-	FirstTry, Fixed, Slow, Failed int
+	Version      string   `json:"version"`
+	Kind         string   `json:"kind"` // "major", "minor" or "patch"
+	Intro        string   `json:"intro"`
+	NewScenarios []string `json:"scenarios,omitempty"`
 }
 
-// Runs is the number of runs that took on the release.
-func (r Release) Runs() int { return r.FirstTry + r.Fixed + r.Slow + r.Failed }
-
-// Setup is how the runs were set up, from the newest run: the fixed
-// conditions every language had.
+// Setup is how a run was set up.
 type Setup struct {
-	Harnesses     []string
-	Prompts       string
-	Session       string
 	Rounds        int
+	Session       string
 	ServiceCPUs   string
 	ServiceMemory string
 	AgentCPUs     string
 	AgentMemory   string
 	BenchRate     int
-	BenchSeconds  float64
-	BenchAnimals  int
 	TimeoutMs     float64
 	MaxTimeoutPct float64
-	Database      string
+	Database      bool
 }
 
-// Stat is a metric over a language's complete runs.
-type Stat struct {
-	Mean, Min, Max float64
-	N              int
+// Track is a set of runs that can be compared: the same story, prompts,
+// session length, database and speed gate. Runs on different tracks did
+// different work, so the page never mixes them.
+type Track struct {
+	Key      string    `json:"key"`
+	Label    string    `json:"label"`
+	Versions []string  `json:"versions"`
+	Majors   []int     `json:"majors"`
+	Newest   time.Time `json:"-"`
 }
 
-func statOf(xs []float64) Stat {
-	s := Stat{Min: math.Inf(1), Max: math.Inf(-1)}
-	for _, x := range xs {
-		if math.IsNaN(x) {
-			continue
-		}
-		s.N++
-		s.Mean += x
-		s.Min = math.Min(s.Min, x)
-		s.Max = math.Max(s.Max, x)
-	}
-	if s.N == 0 {
-		return Stat{Mean: math.NaN(), Min: math.NaN(), Max: math.NaN()}
-	}
-	s.Mean /= float64(s.N)
-	return s
-}
-
-// Spread says whether the runs disagree enough to show a range.
-func (s Stat) Spread() bool { return s.N > 1 && s.Max > s.Min }
-
-// Lang is one language's runs, summarised. Only complete runs count
-// towards the numbers; interrupted ones are shown but left out.
+// Lang is a language and its fixed colour slot.
 type Lang struct {
-	Key, Name string
-	Slot      int
-	Runs      int // all runs
-	Complete  int // runs that went to the end of the story
-	Cost      Stat
-	Tokens    Stat
-	Hours     Stat // agent time
-	Passed    Stat // versions passed
-	Streak    Stat // versions passed before the first failure
-	FixRounds Stat
-	PeakMem   Stat // the service's peak memory over the story
-	CostPer   Stat // dollars per version passed
+	Key  string `json:"key"`
+	Name string `json:"name"`
+	Slot int    `json:"slot"`
 }
 
-// Run is one run of the story.
+// Run is one run, as the page needs it. Cells line up with its track's
+// versions.
 type Run struct {
-	Name, Language, LangName, Harness, Model, Session string
-	Slot                                              int
-	Started                                           time.Time
-	Stopped                                           string // why it ended early, if it did
-	Cost                                              float64
-	Tokens                                            int64
-	AgentSeconds                                      float64
-	Passed, Attempted, Streak, FixRounds              int
-	PeakMem                                           int64
-	CodeLines                                         int // at the last version, from the workspace; 0 without one
-	Cells                                             []Cell
+	Name           string    `json:"name"`
+	Started        time.Time `json:"started"`
+	Track          string    `json:"track"`
+	Lang           string    `json:"lang"`
+	Model          string    `json:"model"`
+	Harness        string    `json:"harness"`
+	HarnessVersion string    `json:"hv"`
+	Complete       bool      `json:"complete"`
+	Stopped        string    `json:"stopped,omitempty"`
+	Cost           float64   `json:"cost"`
+	Tokens         int64     `json:"tokens"`
+	Hours          float64   `json:"hours"`
+	Passed         int       `json:"passed"`
+	Streak         int       `json:"streak"`
+	Cells          []Cell    `json:"cells"`
 }
 
-// Complete is true for a run that went through every version it set out to.
-func (r Run) Complete() bool { return r.Stopped == "" }
-
-// TokensF is Tokens for the formatting helpers.
-func (r Run) TokensF() float64 { return float64(r.Tokens) }
-
-// Hours is the agent's time in hours.
-func (r Run) Hours() float64 { return r.AgentSeconds / 3600 }
-
-// Label is the run's short name on the page.
-func (r Run) Label() string {
-	return r.LangName + " · " + r.Started.UTC().Format("Jan 2 15:04")
-}
-
-// Cell is one version of one run.
+// Cell is one version of one run. Status is "first" (passed on the first
+// try), "fixed" (after fix rounds), "slow" (tests pass, failed the speed
+// gate), "failed" (tests still failing) or "none" (not reached).
 type Cell struct {
-	Version string
-	// Status is "first" (passed on the first try), "fixed" (passed after
-	// fix rounds), "slow" (tests pass, failed the speed gate), "failed"
-	// (tests still failing after the last round) or "none" (not reached).
-	Status       string
-	Why          string
-	FixRounds    int
-	Cost         float64
-	CumCost      float64
-	Tokens       int64
-	AgentSeconds float64
-	PeakMem      int64
-	P99Mixed     float64 // NaN when the mixed scenario didn't run
-	TestsPassed  int
-	TestsTotal   int
+	Status  string   `json:"s"`
+	Fix     int      `json:"f,omitempty"`
+	Why     string   `json:"w,omitempty"`
+	Cost    float64  `json:"c"`
+	Tokens  int64    `json:"t"`
+	Minutes float64  `json:"m"`
+	MemMiB  float64  `json:"mem"`
+	P99     *float64 `json:"p99"`
 }
 
-// Findings are the sentences the overview leads with, worked out from the
-// data so the page never says more than the runs do.
-type Findings struct {
-	Title      string
-	Lead       string
-	Cheapest   *Lang
-	Furthest   *Lang
-	AllPassed  int // runs that passed every version
-	Complete   int
-	FirstBreak string // the version where most runs first failed
-	// The release that cost the most, on average over complete runs, and
-	// its share of all their spend.
-	Costliest      string
-	CostliestMean  float64
-	CostliestShare float64
-	CostTitle      string
-	HasCode        bool // some run had its workspace analysed
-	Majors         int  // major releases, the first included
-	MaxTests       int  // hidden tests at the largest release
-}
-
-// langOrder fixes each language's colour, so a language looks the same in
-// every chart and on every site build, whatever else was run.
+// langOrder fixes each language's colour on every build.
 var langOrder = []string{"typescript", "rust", "go", "java"}
 
-func slotOf(lang string, others []string) int {
-	for i, l := range langOrder {
-		if l == lang {
-			return i
-		}
-	}
-	for i, l := range others {
-		if l == lang {
-			return len(langOrder) + i
-		}
-	}
-	return len(langOrder)
-}
-
-// Build works out the site from loaded runs and the story's releases.
+// Build works out the page from loaded runs and the story's releases.
 func Build(d report.Data, releases []Release, now time.Time) Site {
 	s := Site{Generated: now.UTC(), Repo: Repo, Releases: releases}
-	var others []string
-	seen := map[string]bool{}
-	for _, r := range d.Runs {
-		if !seen[r.Language] {
-			seen[r.Language] = true
-			if slotOf(r.Language, nil) == len(langOrder) {
-				others = append(others, r.Language)
-			}
-		}
-	}
-	sort.Strings(others)
-
-	versionSet := map[string]bool{}
-	for _, rel := range releases {
-		versionSet[rel.Version] = true
-	}
-	for _, r := range d.Runs {
-		for _, v := range r.Versions {
-			versionSet[v.Version] = true
-		}
-	}
-	for v := range versionSet {
-		s.Versions = append(s.Versions, v)
-	}
-	sort.Slice(s.Versions, func(i, j int) bool { return semverLess(s.Versions[i], s.Versions[j]) })
-
 	steps := map[string][]results.Step{}
 	for _, st := range d.Steps {
 		steps[st.Run] = append(steps[st.Run], st)
 	}
+	tracks := map[string]*Track{}
+	langs := map[string]string{}
+	var newest results.Run
 	for _, r := range d.Runs {
-		s.Runs = append(s.Runs, buildRun(r, steps[r.Run], s.Versions, slotOf(r.Language, others), d))
-	}
-	sort.SliceStable(s.Runs, func(i, j int) bool {
-		a, b := s.Runs[i], s.Runs[j]
-		if a.Slot != b.Slot {
-			return a.Slot < b.Slot
+		key, label := trackOf(r)
+		t := tracks[key]
+		if t == nil {
+			t = &Track{Key: key, Label: label}
+			tracks[key] = t
 		}
-		return a.Started.Before(b.Started)
-	})
-	s.Langs = buildLangs(s.Runs)
-	s.Releases = fillReleases(releases, s.Runs, s.Versions)
-	s.Setup = buildSetup(d.Runs)
-	s.Findings = findings(s)
+		for _, v := range r.Versions {
+			if !contains(t.Versions, v.Version) {
+				t.Versions = append(t.Versions, v.Version)
+			}
+		}
+		if r.Started.After(t.Newest) {
+			t.Newest = r.Started
+		}
+		if r.Started.After(newest.Started) {
+			newest = r
+		}
+		langs[r.Language] = langName(r)
+	}
+	// A track's columns run to its last version: fill in the versions
+	// between from the story, so a run that stopped early still lines up.
+	for _, t := range tracks {
+		last := ""
+		for _, v := range t.Versions {
+			if last == "" || semverLess(last, v) {
+				last = v
+			}
+		}
+		for _, rel := range releases {
+			if !semverLess(last, rel.Version) && !contains(t.Versions, rel.Version) {
+				t.Versions = append(t.Versions, rel.Version)
+			}
+		}
+		sort.Slice(t.Versions, func(i, j int) bool { return semverLess(t.Versions[i], t.Versions[j]) })
+		prev := ""
+		for i, v := range t.Versions {
+			if prev == "" || kindOf(v, prev) == "major" {
+				t.Majors = append(t.Majors, i)
+			}
+			prev = v
+		}
+		s.Tracks = append(s.Tracks, *t)
+	}
+	sort.Slice(s.Tracks, func(i, j int) bool { return s.Tracks[i].Newest.After(s.Tracks[j].Newest) })
+
+	var others []string
+	for k := range langs {
+		if indexOf(langOrder, k) < 0 {
+			others = append(others, k)
+		}
+	}
+	sort.Strings(others)
+	for _, k := range append(append([]string{}, langOrder...), others...) {
+		if n, ok := langs[k]; ok {
+			slot := indexOf(langOrder, k)
+			if slot < 0 {
+				slot = len(langOrder)
+			}
+			s.Langs = append(s.Langs, Lang{Key: k, Name: n, Slot: slot})
+		}
+	}
+
+	for _, r := range d.Runs {
+		key, _ := trackOf(r)
+		s.Runs = append(s.Runs, buildRun(r, steps[r.Run], tracks[key]))
+	}
+	sort.SliceStable(s.Runs, func(i, j int) bool { return s.Runs[i].Started.Before(s.Runs[j].Started) })
+	s.Setup = setupOf(newest)
 	return s
 }
 
-func buildRun(r results.Run, steps []results.Step, versions []string, slot int, d report.Data) Run {
-	out := Run{
-		Name: r.Run, Language: r.Language, LangName: langName(r), Harness: r.Harness, Model: r.Model,
-		Session: r.Session, Slot: slot, Started: r.Started, Stopped: r.Stopped,
-		Cost: r.HarnessCostUSD, Tokens: r.TokensTotal, AgentSeconds: r.AgentSeconds,
+// trackOf is the comparison key of a run, and how the page names it.
+func trackOf(r results.Run) (string, string) {
+	session := r.Session
+	if session == "" {
+		session = "run"
 	}
-	if a, ok := d.Analysis[r.Run].Last(); ok {
-		out.CodeLines = a.CodeLines
+	first := "1.0.0"
+	if len(r.Versions) > 0 {
+		first = r.Versions[0].Version
+	}
+	db := r.Database != ""
+	key := strings.Join([]string{r.Prompts, session, strconv.FormatBool(db), strconv.Itoa(r.BenchRate),
+		strconv.FormatFloat(r.BenchTimeoutSeconds, 'f', -1, 64), strconv.Itoa(r.Rounds), first}, "|")
+	label := "Prompt " + r.Prompts + " · new session per " + session
+	if db {
+		label += " · Postgres"
+	}
+	if r.BenchTimeoutSeconds > 0 {
+		label += " · " + strconv.FormatFloat(r.BenchTimeoutSeconds*1000, 'f', -1, 64) + " ms gate"
+	}
+	return key, label
+}
+
+func buildRun(r results.Run, steps []results.Step, t *Track) Run {
+	out := Run{
+		Name: r.Run, Started: r.Started, Track: t.Key, Lang: r.Language, Model: r.MainModel(), Harness: r.Harness,
+		HarnessVersion: harnessVersion(r.HarnessVersion), Complete: r.Stopped == "", Stopped: r.Stopped,
+		Cost: round(r.HarnessCostUSD, 2), Tokens: r.TokensTotal, Hours: round(r.AgentSeconds/3600, 2),
 	}
 	by := map[string]results.Version{}
 	for _, v := range r.Versions {
 		by[v.Version] = v
 	}
 	broken := false
-	var cum float64
-	for _, ver := range versions {
+	for _, ver := range t.Versions {
 		v, ok := by[ver]
 		if !ok {
-			out.Cells = append(out.Cells, Cell{Version: ver, Status: "none", P99Mixed: math.NaN()})
+			out.Cells = append(out.Cells, Cell{Status: "none"})
 			continue
 		}
-		out.Attempted++
-		cum += v.HarnessCostUSD
-		c := Cell{
-			Version: ver, FixRounds: v.FixRounds, Cost: v.HarnessCostUSD, CumCost: cum, Tokens: v.TokensTotal,
-			AgentSeconds: v.AgentSeconds, PeakMem: v.ServicePeakMem, P99Mixed: math.NaN(),
-			TestsPassed: v.FinalPassed, TestsTotal: v.TestsTotal,
-		}
+		c := Cell{Fix: v.FixRounds, Cost: round(v.HarnessCostUSD, 3), Tokens: v.TokensTotal,
+			Minutes: round(v.AgentSeconds/60, 1), MemMiB: round(float64(v.ServicePeakMem)/(1<<20), 1)}
 		for _, b := range v.Bench {
 			if b.Scenario == "mixed" {
-				c.P99Mixed = b.P99Ms
+				p := round(b.P99Ms, 2)
+				c.P99 = &p
 			}
 		}
 		switch {
@@ -284,11 +243,9 @@ func buildRun(r results.Run, steps []results.Step, versions []string, slot int, 
 		case v.Passed:
 			c.Status = "fixed"
 		case v.TooSlow:
-			c.Status = "slow"
-			c.Why = slowWhy(steps, ver)
+			c.Status, c.Why = "slow", slowWhy(steps, ver)
 		default:
-			c.Status = "failed"
-			c.Why = failedWhy(v, steps)
+			c.Status, c.Why = "failed", failedWhy(v, steps)
 		}
 		if v.Passed {
 			out.Passed++
@@ -298,16 +255,48 @@ func buildRun(r results.Run, steps []results.Step, versions []string, slot int, 
 		} else {
 			broken = true
 		}
-		out.FixRounds += v.FixRounds
-		out.PeakMem = max(out.PeakMem, v.ServicePeakMem)
 		out.Cells = append(out.Cells, c)
 	}
 	return out
 }
 
+var versionNum = regexp.MustCompile(`\d+(\.\d+)+`)
+
+// harnessVersion keeps the version number of "2.1.333 (Claude Code)".
+func harnessVersion(s string) string {
+	if v := versionNum.FindString(s); v != "" {
+		return v
+	}
+	return strings.TrimSpace(s)
+}
+
+func setupOf(r results.Run) Setup {
+	s := Setup{
+		Rounds: r.Rounds, Session: r.Session, ServiceCPUs: r.ServiceCPUs, ServiceMemory: r.ServiceMemory,
+		AgentCPUs: r.AgentCPUs, AgentMemory: r.AgentMemory, BenchRate: r.BenchRate,
+		TimeoutMs: r.BenchTimeoutSeconds * 1000, MaxTimeoutPct: r.BenchMaxTimeoutPct, Database: r.Database != "",
+	}
+	if s.Session == "" {
+		s.Session = "run"
+	}
+	if s.Rounds == 0 {
+		s.Rounds = 3
+	}
+	if s.TimeoutMs == 0 {
+		s.TimeoutMs = 100
+	}
+	if s.MaxTimeoutPct == 0 {
+		s.MaxTimeoutPct = 1
+	}
+	if s.BenchRate == 0 {
+		s.BenchRate = 200
+	}
+	return s
+}
+
 func langName(r results.Run) string {
-	if r.LanguageName != "" {
-		return strings.Fields(r.LanguageName)[0]
+	if f := strings.Fields(r.LanguageName); len(f) > 0 {
+		return f[0]
 	}
 	return r.Language
 }
@@ -322,13 +311,15 @@ func slowWhy(steps []results.Step, version string) string {
 		}
 		d := strings.TrimPrefix(st.Detail, "too slow: ")
 		if strings.HasPrefix(d, "seeding: ") {
-			d = strings.TrimPrefix(d, "seeding: ")
-			if f := strings.Fields(d); len(f) >= 2 {
+			if f := strings.Fields(strings.TrimPrefix(d, "seeding: ")); len(f) >= 2 {
 				return "seeding timed out at " + f[0] + " " + strings.TrimSuffix(f[1], ":")
 			}
 			return "seeding timed out"
 		}
-		return cutAt(d, 120)
+		if len(d) > 120 {
+			d = d[:119] + "…"
+		}
+		return d
 	}
 	return "too slow under load"
 }
@@ -349,243 +340,34 @@ func failedWhy(v results.Version, steps []results.Step) string {
 			break
 		}
 	}
-	return plural(v.TestsTotal-v.FinalPassed, "test") + " still failing"
-}
-
-func plural(n int, what string) string {
+	n := v.TestsTotal - v.FinalPassed
 	if n == 1 {
-		return "1 " + what
+		return "1 of " + strconv.Itoa(v.TestsTotal) + " tests failing"
 	}
-	return itoa(n) + " " + what + "s"
+	return strconv.Itoa(n) + " of " + strconv.Itoa(v.TestsTotal) + " tests failing"
 }
 
-func cutAt(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n-1] + "…"
+func round(v float64, d int) float64 {
+	p := math.Pow(10, float64(d))
+	return math.Round(v*p) / p
 }
 
-func buildLangs(runs []Run) []Lang {
-	by := map[string]*Lang{}
-	var order []string
-	for _, r := range runs {
-		l, ok := by[r.Language]
-		if !ok {
-			l = &Lang{Key: r.Language, Name: r.LangName, Slot: r.Slot}
-			by[r.Language] = l
-			order = append(order, r.Language)
-		}
-		l.Runs++
-	}
-	var out []Lang
-	for _, k := range order {
-		l := by[k]
-		var cost, tok, hrs, passed, streak, fixes, mem, per []float64
-		for _, r := range runs {
-			if r.Language != k || !r.Complete() {
-				continue
-			}
-			l.Complete++
-			cost = append(cost, r.Cost)
-			tok = append(tok, float64(r.Tokens))
-			hrs = append(hrs, r.AgentSeconds/3600)
-			passed = append(passed, float64(r.Passed))
-			streak = append(streak, float64(r.Streak))
-			fixes = append(fixes, float64(r.FixRounds))
-			mem = append(mem, float64(r.PeakMem))
-			if r.Passed > 0 {
-				per = append(per, r.Cost/float64(r.Passed))
-			}
-		}
-		l.Cost, l.Tokens, l.Hours, l.Passed = statOf(cost), statOf(tok), statOf(hrs), statOf(passed)
-		l.Streak, l.FixRounds, l.PeakMem, l.CostPer = statOf(streak), statOf(fixes), statOf(mem), statOf(per)
-		out = append(out, *l)
-	}
-	return out
-}
+func contains(xs []string, x string) bool { return indexOf(xs, x) >= 0 }
 
-func fillReleases(rels []Release, runs []Run, versions []string) []Release {
-	by := map[string]int{}
-	for i, r := range rels {
-		by[r.Version] = i
-	}
-	// A version with runs but no spec folder (the site built without
-	// specs) still gets a row.
-	for _, v := range versions {
-		if _, ok := by[v]; !ok {
-			by[v] = len(rels)
-			rels = append(rels, Release{Version: v, Kind: kindOf(v, "")})
+func indexOf(xs []string, x string) int {
+	for i, s := range xs {
+		if s == x {
+			return i
 		}
 	}
-	for _, r := range runs {
-		for _, c := range r.Cells {
-			rel := &rels[by[c.Version]]
-			switch c.Status {
-			case "first":
-				rel.FirstTry++
-			case "fixed":
-				rel.Fixed++
-			case "slow":
-				rel.Slow++
-			case "failed":
-				rel.Failed++
-			}
-			if c.Status != "none" {
-				rel.Tests = max(rel.Tests, c.TestsTotal)
-			}
-		}
-	}
-	sort.Slice(rels, func(i, j int) bool { return semverLess(rels[i].Version, rels[j].Version) })
-	return rels
-}
-
-func buildSetup(runs []results.Run) Setup {
-	var s Setup
-	if len(runs) == 0 {
-		return s
-	}
-	newest := runs[0]
-	hs := map[string]bool{}
-	for _, r := range runs {
-		if r.Started.After(newest.Started) {
-			newest = r
-		}
-		if !hs[r.Harness] {
-			hs[r.Harness] = true
-			s.Harnesses = append(s.Harnesses, r.Harness)
-		}
-	}
-	sort.Strings(s.Harnesses)
-	r := newest
-	s.Prompts, s.Session, s.Rounds = r.Prompts, r.Session, r.Rounds
-	s.ServiceCPUs, s.ServiceMemory, s.AgentCPUs, s.AgentMemory = r.ServiceCPUs, r.ServiceMemory, r.AgentCPUs, r.AgentMemory
-	s.BenchRate, s.BenchSeconds, s.BenchAnimals = r.BenchRate, r.BenchSeconds, r.BenchAnimals
-	s.TimeoutMs, s.MaxTimeoutPct = r.BenchTimeoutSeconds*1000, r.BenchMaxTimeoutPct
-	if r.Database != "" {
-		s.Database = strings.SplitN(r.Database, "@", 2)[0]
-	}
-	if s.Session == "" {
-		s.Session = "run"
-	}
-	return s
-}
-
-func findings(s Site) Findings {
-	f := Findings{}
-	for _, r := range s.Runs {
-		if !r.Complete() {
-			continue
-		}
-		f.Complete++
-		if r.Passed == len(s.Versions) {
-			f.AllPassed++
-		}
-	}
-	for i := range s.Langs {
-		l := &s.Langs[i]
-		if l.Complete == 0 {
-			continue
-		}
-		if f.Cheapest == nil || l.Cost.Mean < f.Cheapest.Cost.Mean {
-			f.Cheapest = l
-		}
-		if f.Furthest == nil || l.Passed.Mean > f.Furthest.Passed.Mean {
-			f.Furthest = l
-		}
-	}
-	// Where the most runs first stopped passing.
-	firstFail := map[string]int{}
-	for _, r := range s.Runs {
-		for _, c := range r.Cells {
-			if c.Status == "slow" || c.Status == "failed" {
-				firstFail[c.Version]++
-				break
-			}
-		}
-	}
-	best := 0
-	for _, v := range s.Versions {
-		if firstFail[v] > best {
-			best, f.FirstBreak = firstFail[v], v
-		}
-	}
-	for _, r := range s.Runs {
-		if r.CodeLines > 0 {
-			f.HasCode = true
-		}
-	}
-	for _, r := range s.Releases {
-		if r.Kind == "major" {
-			f.Majors++
-		}
-		f.MaxTests = max(f.MaxTests, r.Tests)
-	}
-	var total float64
-	per := map[string]float64{}
-	for _, r := range s.Runs {
-		if !r.Complete() {
-			continue
-		}
-		for _, c := range r.Cells {
-			per[c.Version] += c.Cost
-			total += c.Cost
-		}
-	}
-	for _, v := range s.Versions {
-		if per[v] > per[f.Costliest] || f.Costliest == "" {
-			f.Costliest = v
-		}
-	}
-	if total > 0 && f.Complete > 0 {
-		f.CostliestMean = per[f.Costliest] / float64(f.Complete)
-		f.CostliestShare = per[f.Costliest] / total
-		f.CostTitle = f.Costliest + " alone took " + itoa(int(math.Round(100*f.CostliestShare))) + "% of the spend"
-	} else {
-		f.CostTitle = "Spend across the story"
-	}
-	n := len(s.Versions)
-	switch {
-	case f.Complete == 0:
-		f.Title = "No finished runs yet"
-	case f.AllPassed == 0:
-		f.Title = "No agent made it through all " + itoa(n) + " releases"
-	case f.AllPassed == f.Complete:
-		f.Title = "Every run made it through all " + itoa(n) + " releases"
-	default:
-		f.Title = itoa(f.AllPassed) + " of " + itoa(f.Complete) + " runs made it through all " + itoa(n) + " releases"
-	}
-	if f.Cheapest != nil && f.Furthest != nil {
-		if f.Cheapest == f.Furthest {
-			f.Lead = f.Cheapest.Name + " was both the cheapest to carry through the story, at " + money(f.Cheapest.Cost.Mean) +
-				" a run, and passed the most releases" + runsNote(f.Cheapest) + "."
-		} else {
-			f.Lead = f.Cheapest.Name + " was the cheapest to carry through the story, at " + money(f.Cheapest.Cost.Mean) +
-				" a run on average" + runsNote(f.Cheapest) + ". " + f.Furthest.Name + " passed the most releases, " + num(f.Furthest.Passed.Mean) + " of " + itoa(n) + runsNote(f.Furthest) + "."
-		}
-		if f.FirstBreak != "" {
-			f.Lead += " Most runs first broke at " + f.FirstBreak + "."
-		}
-	}
-	return f
-}
-
-// runsNote warns when a language's numbers rest on a single run.
-func runsNote(l *Lang) string {
-	if l.Complete == 1 {
-		return " (from a single complete run)"
-	}
-	return ""
+	return -1
 }
 
 func kindOf(v, prev string) string {
-	maj, min, _ := split(v)
 	if prev == "" {
-		if min == 0 && strings.HasSuffix(v, ".0") {
-			return "major"
-		}
-		return "minor"
+		return "major"
 	}
+	maj, min, _ := split(v)
 	pmaj, pmin, _ := split(prev)
 	switch {
 	case maj != pmaj:

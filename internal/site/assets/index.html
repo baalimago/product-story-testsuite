@@ -1,55 +1,90 @@
 {{define "main"}}
-<section class="band hero">
+<section class="band hero" id="method">
   <div class="wrap">
-    <div class="hero-head">
-      <div class="hero-text">
-        <p class="kicker">A benchmark for coding agents and the languages they write</p>
-        <h1>{{.Findings.Title}}</h1>
-        <p class="lede">An agent builds a kennel booking API from an OpenAPI spec, then keeps it alive through {{len .Versions}} releases of changing, sometimes contradictory requirements. Hidden tests and a load test grade every release. We count what each language costs to carry the whole way. {{.Findings.Lead}}</p>
+    <h1>What does it cost an agent to keep an API alive?</h1>
+    <p class="lede">One kennel API, {{len .Releases}} releases of shifting requirements, tests the agent never sees. Every token counted.</p>
+
+    <figure class="track-fig">
+      <figcaption>The story: each release lands on the agent’s own code from the last one{{if eq .Setup.Session "major"}}, with a fresh memory at every major{{end}}.</figcaption>
+      <div class="scroll">
+        <ol class="track" style="--n:{{len .Releases}}">
+          {{- range .Releases}}
+          <li class="{{.Kind}}" tabindex="0"><span class="dot"></span><span class="v">{{.Version}}</span>{{if .NewScenarios}}<span class="ld" aria-label="load test starts">⚡</span>{{end}}<span class="pop" role="tooltip"><b>{{.Version}}</b> {{inline .Intro}}{{range .NewScenarios}} <em>⚡ load test from here: {{.}}</em>{{end}}</span></li>
+          {{- end}}
+        </ol>
       </div>
-      {{if .Langs}}
-      <dl class="figures">
-        {{with .Findings.Cheapest}}<div><dt>Cheapest per run</dt><dd>{{money .Cost.Mean}}</dd><p><span class="sw s{{.Slot}}"></span>{{.Name}}</p></div>{{end}}
-        {{with .Findings.Furthest}}<div><dt>Most releases passed</dt><dd>{{num .Passed.Mean}}<small>/{{len $.Versions}}</small></dd><p><span class="sw s{{.Slot}}"></span>{{.Name}}</p></div>{{end}}
-        <div><dt>Runs</dt><dd>{{len .Runs}}</dd><p>{{len .Langs}} languages</p></div>
-      </dl>
-      {{end}}
-    </div>
-    {{template "board" .}}
+    </figure>
+
+    <figure class="flow-fig">
+      <figcaption>Every release, graded the same way</figcaption>
+      <ol class="stations">
+        <li><b>Spec</b><span>OpenAPI + changelog</span></li>
+        <li class="agent"><b>Agent</b><span>own container · {{.Setup.AgentCPUs}} CPU</span></li>
+        <li><b>Build</b><span>fresh container</span></li>
+        <li><b>Start</b><span>{{.Setup.ServiceCPUs}} CPU · {{.Setup.ServiceMemory}}{{if .Setup.Database}} · Postgres{{end}}</span></li>
+        <li><b>Hidden tests</b><span>{{if .Setup.Database}}kill -9 halfway{{else}}black-box HTTP{{end}}</span></li>
+        <li><b>Load</b><span>{{.Setup.BenchRate}} req/s · {{num .Setup.TimeoutMs}} ms</span></li>
+        <li class="next"><b>Next release</b><span>same code, same data</span></li>
+      </ol>
+      <p class="loop"><span>Fails → failure report → fix round, up to {{.Setup.Rounds}}</span></p>
+    </figure>
   </div>
 </section>
 
-<section class="band zone">
-  <div class="wrap three">
-    <div>
-      <h2>An API that keeps changing</h2>
-      <p>{{len .Releases}} releases of a kennel API, from “register a dog” to multi-site booking with invoices and reports. Minor releases break things the way real ones do: a field added in a patch, a 409 where there used to be a 400, a major that renames everything.</p>
-      <p><a class="more" href="story.html">Read the story</a></p>
-    </div>
-    <div>
-      <h2>Graded where the agent can’t look</h2>
-      <p>The agent only ever sees the current spec and its changelog. Hidden black-box tests, a database that must survive a kill and an upgrade, and a load test with a {{num .Setup.TimeoutMs}} ms timeout decide each release. Failures come back as a report for up to {{.Setup.Rounds}} fix rounds.</p>
-      <p><a class="more" href="method.html">How a run works</a></p>
-    </div>
-    <div>
-      <h2>Measured to the token</h2>
-      <p>Every model call goes through a metering proxy; every container has its own cgroup. Per release we keep tokens, dollars, agent time, CPU, memory and latency, so languages can be compared on what they cost to maintain, not only to write.</p>
-      <p><a class="more" href="results.html">See all results</a></p>
-    </div>
-  </div>
-</section>
-
-{{if .Langs}}
-<section class="band">
+<section class="band zone" id="results">
   <div class="wrap">
-    <div class="sec-head">
-      <h2>{{.Findings.CostTitle}}</h2>
-      <p class="muted">Dollars spent so far at each release, mean of each language’s complete runs; thin lines are single runs. Costs are what the harness reported.</p>
+    <form class="filters" aria-label="Filter runs" onsubmit="return false">
+      <label>Story<select id="f-track"></select></label>
+      <label>Model<select id="f-model"></select></label>
+      <label>Harness version<select id="f-hv"></select></label>
+      <label>Language<select id="f-lang"></select></label>
+      <output id="f-count" aria-live="polite"></output>
+    </form>
+
+    <div class="grid2">
+      <div class="panel">
+        <h2 id="lead-title">Leaderboard</h2>
+        <p class="sub">Releases passed, mean of complete runs. Ties go to the cheaper.</p>
+        <div id="board-rank" class="rank" role="list"></div>
+      </div>
+      <div class="panel">
+        <h2>Cost against distance</h2>
+        <p class="sub">One dot per run. Up and left is better.</p>
+        <div class="fig" id="scatter" role="img" aria-label="Spend per run against releases passed"></div>
+      </div>
     </div>
-    <div class="panel"><div class="fig tall" data-chart="cum" role="img" aria-label="Cumulative spend per release by language"></div></div>
-    {{template "langtable" .}}
+
+    <div class="panel">
+      <div class="panel-head">
+        <h2>Through the story</h2>
+        <div class="seg" role="tablist" aria-label="Measure">
+          <button type="button" role="tab" data-metric="cum" aria-selected="true">Spend so far</button>
+          <button type="button" role="tab" data-metric="c">Spend per release</button>
+          <button type="button" role="tab" data-metric="t">Tokens</button>
+          <button type="button" role="tab" data-metric="m">Agent minutes</button>
+          <button type="button" role="tab" data-metric="mem">Service MiB</button>
+          <button type="button" role="tab" data-metric="p99">p99 ms</button>
+        </div>
+      </div>
+      <div class="fig tall" id="lines" role="img" aria-label="The chosen measure per release"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Every run, release by release</h2>
+      <div class="scroll"><div id="runs" class="board" role="table" aria-label="Every run, release by release"></div></div>
+      <ul class="legend">
+        <li><span class="c first">✓</span>first try</li>
+        <li><span class="c fixed">2</span>after fix rounds</li>
+        <li><span class="c slow">⏱</span>too slow</li>
+        <li><span class="c failed">✕</span>still failing</li>
+        <li><span class="c none"></span>not reached</li>
+      </ul>
+    </div>
+
+    <details class="panel tablev">
+      <summary>Table view</summary>
+      <div class="scroll"><table class="data" id="table"></table></div>
+    </details>
   </div>
 </section>
 {{end}}
-{{end}}
-

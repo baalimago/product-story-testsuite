@@ -4,32 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="claude:viewport-fit-sides" content="cover">
-<title>{{.Page.Title}}</title>
-<meta name="description" content="A benchmark of what it costs a coding agent to keep one API alive through 15 releases of changing requirements, compared by programming language.">
+<title>Product Story Testsuite</title>
+<meta name="description" content="A leaderboard of what it costs coding agents to keep one API alive through a story of changing releases, by model, harness version and language.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
 <style>{{.CSS}}</style>
 </head>
-<body data-page="{{.Page.File}}">
+<body>
 <header class="strip">
   <div class="strip-in">
-    <a class="brand" href="index.html"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Product Story Testsuite</a>
-    <nav aria-label="Pages">
-      {{- range .Pages}}
-      <a href="{{.File}}"{{if eq .File $.Page.File}} aria-current="page"{{end}}>{{.Nav}}</a>
-      {{- end}}
-    </nav>
+    <a class="brand" href="#top"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Product Story Testsuite</a>
+    <nav aria-label="Sections"><a href="#method">Method</a><a href="#results">Results</a><a href="{{.Repo}}">GitHub</a></nav>
   </div>
 </header>
-<main>
+<main id="top">
 {{template "main" .}}
 </main>
 <footer class="band foot">
-  <div class="foot-in">
-    <p><strong>Product Story Testsuite</strong> grades coding agents on a kennel API that keeps changing. The specs, hidden tests, harness and this site's generator are open source: <a href="{{.Repo}}">{{.Repo}}</a>.</p>
-    <p class="muted">Built {{date .Site}} from {{len .Runs}} runs with <code>psts site</code>. Raw numbers: <a href="site.json">site.json</a>{{if .Runs}}, <a href="data/runs.csv">runs.csv</a>, <a href="data/versions.csv">versions.csv</a>, <a href="data/bench.csv">bench.csv</a>{{end}}.</p>
-  </div>
+  <p class="wrap">Built {{date .Site}} from {{len .Runs}} runs. <a href="site.json">site.json</a> · <a href="data/runs.csv">runs.csv</a> · <a href="data/versions.csv">versions.csv</a> · <a href="{{.Repo}}">source</a></p>
 </footer>
 {{.Data}}
 <script>{{.JS}}</script>

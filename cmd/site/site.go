@@ -19,6 +19,7 @@ type command struct {
 	flagset *flag.FlagSet
 	out     string
 	specs   string
+	board   string
 	dirs    []string
 }
 
@@ -28,6 +29,7 @@ func Command() *command {
 	fs := flag.NewFlagSet("site", flag.ContinueOnError)
 	fs.StringVar(&c.out, "out", "site", "directory to write the website into")
 	fs.StringVar(&c.specs, "specs", "specs", "the spec versions, for the story's changelog lines")
+	fs.StringVar(&c.board, "board", "leaderboard", "the leaderboard archive runs are added to and the page is built from; empty to build from the given runs only")
 	c.flagset = fs
 	return c
 }
@@ -35,25 +37,26 @@ func Command() *command {
 func (c *command) Flagset() *flag.FlagSet { return c.flagset }
 
 func (c *command) Describe() string {
-	return "build the public website: the story, the method and the results"
+	return "add runs to the leaderboard and build its website"
 }
 
 func (c *command) Help() string {
-	return `site [-out dir] [-specs dir] <results-dir>...
-Builds a static website that explains the benchmark and shows what the
-runs found, language by language. Reads the same results directories as
-psts report, and the CHANGES.md of every version in -specs for the story.
+	return `site [-out dir] [-board dir] [-specs dir] [<results-dir>...]
+Adds the given runs to the leaderboard archive (-board, default
+leaderboard/: run.json and steps.jsonl of each run, small enough to
+commit) and builds the website from every run in it. Run it after each
+psts grade and commit the archive, and the leaderboard grows: runs are
+compared within a story (same prompts, session length, database and
+speed gate) and can be filtered by model, harness version and language.
+A run added again replaces its copy. Without results directories it
+rebuilds from the archive alone.
 Writes to -out:
-	index.html     the finding, every run release by release, languages compared
-	story.html     the releases and how the runs did at each
-	results.html   every measure across the story, failures, every run
-	method.html    how a run is graded and measured
-	site.json      the numbers the charts draw
+	index.html     the method, then the results with filters
+	site.json      the numbers the page draws
 	data/*.csv     the CSV files of psts report
-Each page carries its own styles, scripts and data: open it from disk or
-serve the directory as it is.
 	-out           output directory (default site)
-	-specs         spec directory (default specs)`
+	-board         leaderboard archive (default leaderboard; empty: use only the given runs)
+	-specs         spec directory, for the release notes (default specs)`
 }
 
 func (c *command) Setup(context.Context) error {
@@ -64,15 +67,26 @@ func (c *command) Setup(context.Context) error {
 			return err
 		}
 	}
-	if len(pos) == 0 {
-		return errors.New("usage: psts site [-out dir] <results-dir>..., e.g. psts site results")
+	if len(pos) == 0 && c.board == "" {
+		return errors.New("usage: psts site [-out dir] [-board dir] <results-dir>..., e.g. psts site results")
 	}
 	c.dirs = pos
 	return nil
 }
 
 func (c *command) Run(context.Context) error {
-	d, err := report.Load(c.dirs)
+	from := c.dirs
+	if c.board != "" {
+		if len(c.dirs) > 0 {
+			n, err := site.Archive(c.board, c.dirs)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("%d run(s) added to %s\n", n, c.board)
+		}
+		from = []string{filepath.Join(c.board, "runs")}
+	}
+	d, err := report.Load(from)
 	if err != nil {
 		return err
 	}

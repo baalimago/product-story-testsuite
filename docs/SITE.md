@@ -1,41 +1,57 @@
-# The website
+# The leaderboard
 
-`psts site` builds the public website of the benchmark from finished runs:
+`psts site` keeps a leaderboard of every run and builds its website.
 
 ```
-psts site results                 # -> site/
-psts site -out public results     # somewhere else
+psts grade -runs 3 go claude-code          # -> results/...
+psts site results                          # add the runs, build site/
+git add leaderboard && git commit -m "Runs: go, Sonnet 5.5, Claude Code 2.1.333"
 ```
 
-It reads the same results directories as `psts report`, plus the
-`CHANGES.md` of every version in `specs/` (`-specs`) for the story's
-changelog lines. The output is static: each page carries its own styles,
-script and data, so `site/` can be opened from disk or served by anything
-(GitHub Pages, a bucket, any static file server).
+## The archive
 
-| Page | What it shows |
-|------|---------------|
-| `index.html` | the headline finding, the release board (every run, release by release: first try, fix rounds, too slow, failing), spend across the story, languages compared |
-| `story.html` | the releases with the product team's opening line from each changelog, the hidden test count, where load scenarios start, and how the runs did at each |
-| `results.html` | one chart that switches between spend so far, spend per release, tokens, agent time, fix rounds, service memory and p99 latency; languages compared; every failed release and why; every run; the setup |
-| `method.html` | how a release is graded, what the agent sees, the database and speed gate, what is counted and how to read it |
-| `site.json` | the per-run, per-release numbers the charts draw |
-| `data/*.csv` | the CSV files of `psts report` |
+`leaderboard/runs/<started>-<run>/` holds each run's `run.json` and
+`steps.jsonl`: everything the page needs, small enough to commit (no
+workspace, logs or database). `psts site <results-dir>...` copies runs in,
+replacing a copy that is already there, then builds from every run in the
+archive. Without results directories it only rebuilds. `-board ""` skips
+the archive and builds from the given runs alone.
 
-Every finding on the site is worked out from the data at build time
-(cheapest language, most releases passed, where runs first broke, the
-costliest release), so the text never says more than the runs do.
+Every run records the models that answered (`models` in run.json, from the
+harness's own logs, most spent first) and the harness version, so runs of
+new models and new Claude Code versions sit next to the old ones. Runs from
+before `models` existed get it from their agent logs when they are added.
 
-Languages are compared over **complete** runs: a run that was stopped
-(`stopped` in run.json) shows on the release board and in the run table,
-but stays out of the means. A language whose numbers rest on one complete
-run is flagged in the headline.
+## What is compared with what
 
-Each language keeps its colour on every build (TypeScript blue, Rust
-orange, Go green, Java magenta; others grey), checked for colour-blind
-separation in light and dark mode. Green, amber and red are only used for
-outcomes, always with a symbol.
+Runs are grouped into **stories**: the same prompts, session length,
+database, speed gate, fix rounds and first version. Runs from different
+stories did different work, so the page shows one story at a time (newest
+first) and never mixes them. Within a story an **entry** is one language,
+model, harness and harness version; the leaderboard ranks entries by
+releases passed (mean of complete runs), ties to the cheaper. Stopped runs
+are drawn but stay out of the means.
 
-The pages are `internal/site/assets/*.html`, Go `html/template` files
-around a shared `layout.html` and `parts.html`; styles in `site.css`, the
-chart script in `site.js`.
+## The page
+
+One `index.html`, with its data inlined (also as `site.json`, and the
+`psts report` CSVs in `data/`):
+
+- **Method:** the story as a track of releases (hover for each changelog's
+  opening line; majors large, ⚡ where a load test starts) and the line
+  every release goes through.
+- **Filters:** story, model, harness version, language. Every chart and
+  table below follows them.
+- **Leaderboard:** entries ranked, a tick per run when there are several.
+- **Cost against distance:** a dot per run, spend against releases passed.
+- **Through the story:** per release, spend so far, spend, tokens, agent
+  minutes, service memory or p99 latency, a line per entry.
+- **Every run:** each release's outcome per run, with why it failed.
+- **Table view:** the leaderboard as a table.
+
+Languages keep fixed colours (TypeScript blue, Rust orange, Go green, Java
+magenta, others grey), checked for colour-blind separation in light and
+dark mode; with several models in view, lines are dashed by model.
+
+Source: `internal/site` (`assets/` holds the template, CSS and the chart
+script).
