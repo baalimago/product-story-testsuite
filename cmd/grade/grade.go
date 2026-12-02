@@ -35,6 +35,7 @@ func Command() *command {
 	fs.StringVar(&c.cfg.Model, "model", "", "model passed to the harness; empty for the harness default")
 	fs.StringVar(&c.cfg.Auth, "auth", "", "harness auth mode, e.g. api-key or subscription (default the first with a credential set)")
 	fs.Int64Var(&c.cfg.MaxTokens, "max-tokens", 0, "stop-loss: stop the run once this many tokens are used; 0 = no limit")
+	fs.StringVar(&c.cfg.Replay, "replay", "", "grade the code of an earlier run again, version by version, with no agent: a results directory")
 	fs.IntVar(&c.runs, "runs", 1, "repeat the whole run this many times, for averages per language")
 	fs.StringVar(&c.cfg.Session, "session", run.SessionMajor, "how long an agent session lasts: major (new at each major release), version, run, or turn")
 	fs.IntVar(&c.cfg.Rounds, "rounds", 3, "fix rounds per version after failed tests")
@@ -60,6 +61,7 @@ func Command() *command {
 	fs.DurationVar(&c.cfg.Bench.Warmup, "bench-warmup", c.cfg.Bench.Warmup, "warm-up before each benchmark scenario is measured")
 	fs.IntVar(&c.cfg.Bench.Animals, "bench-animals", c.cfg.Bench.Animals, "animals seeded before the benchmarks")
 	fs.DurationVar(&c.cfg.Bench.Timeout, "bench-timeout", c.cfg.Bench.Timeout, "a benchmark request without a response by then has timed out")
+	fs.DurationVar(&c.cfg.Bench.SeedTimeout, "bench-seed-timeout", c.cfg.Bench.SeedTimeout, "how long one request may take while the benchmark data is loaded")
 	fs.BoolVar(&c.cfg.BenchFull, "bench-full", false, "run every benchmark scenario at every version, not only at checkpoints")
 	fs.Float64Var(&c.cfg.Bench.MaxTimeoutPct, "bench-max-timeouts", c.cfg.Bench.MaxTimeoutPct, "speed gate: percent of a scenario's requests that may time out before the version fails")
 	fs.IntVar(&c.cfg.MaxProblems, "max-problems", 25, "cap on distinct problems in a report; 0 = all")
@@ -101,6 +103,11 @@ version passes.
 empty workspace and a fresh agent session, into <out>-1 ... <out>-N. One
 run says little about a language; psts report groups runs by language,
 harness and model and shows the average and spread.
+	-replay         a results directory: grade that run's code again, each
+	                version -rounds+1 times, with no agent and no tokens.
+	                Checks the suite and the grader: the same code must
+	                get the same result every time (exit 1 if not).
+	                Results go to replays/ unless -out says otherwise
 	-runs           repeat the run N times (default 1)
 	-session        major: a new agent session at each major release
 	                (1.0.0, 2.0.0, 3.0.0), as after time away (default);
@@ -131,6 +138,8 @@ harness and model and shows the average and spread.
 	                major and at the end of the run)
 	-bench-animals  animals seeded before the benchmarks (default 2000)
 	-bench-timeout  per request; slower counts as timed out (default 100ms)
+	-bench-seed-timeout   per request while the data is loaded, which is
+	                not part of the load test (default 10s)
 	-bench-max-timeouts   percent of requests that may time out (default 1)
 	-wait           time for GET /health to answer (default 30s)
 	-max-problems   cap on problems in a report (default 25)
@@ -164,6 +173,19 @@ func (c *command) Setup(context.Context) error {
 	}
 	c.cfg.Root = run.RootAt(c.root)
 	c.cfg.Out = c.out
+	if c.cfg.Replay != "" {
+		abs, err := filepath.Abs(c.cfg.Replay)
+		if err != nil {
+			return err
+		}
+		if _, err := os.Stat(filepath.Join(abs, "workspace", ".git")); err != nil {
+			return fmt.Errorf("-replay: %s holds no run (no workspace/.git)", c.cfg.Replay)
+		}
+		c.cfg.Replay = abs
+		if c.cfg.Out == "" {
+			c.cfg.Out = filepath.Join("replays", fmt.Sprintf("%s-%s", filepath.Base(abs), time.Now().Format("20060102-150405")))
+		}
+	}
 	if c.cfg.Out == "" {
 		c.cfg.Out = filepath.Join("results", fmt.Sprintf("%s-%s-%s", pos[0], pos[1], time.Now().Format("20060102-150405")))
 	}
@@ -211,7 +233,7 @@ func (c *command) Run(ctx context.Context) error {
 		if err != nil && failed == nil {
 			failed = err
 		}
-		if err != nil && !errors.Is(err, run.ErrNotPass) && !errors.Is(err, run.ErrBudget) {
+		if err != nil && !errors.Is(err, run.ErrNotPass) && !errors.Is(err, run.ErrBudget) && !errors.Is(err, run.ErrUnstable) {
 			return err // setup broke; the next repeat would break the same way
 		}
 	}

@@ -174,3 +174,14 @@ func similarity(rs []run, v string) (float64, [][]float64) {
 	}
 	return sum / float64(n), m
 }
+
+// countV counts the run's versions that f holds for.
+func (r run) countV(f func(version) bool) int {
+	n := 0
+	for _, rv := range r.Versions {
+		if f(version{Version: rv, Has: true}) {
+			n++
+		}
+	}
+	return n
+}

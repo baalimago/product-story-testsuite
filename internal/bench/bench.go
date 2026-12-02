@@ -34,6 +34,9 @@ type Config struct {
 	Duration time.Duration // measured load, per scenario
 	Animals  int           // animals seeded before the scenarios
 	Timeout  time.Duration // per request; a timeout counts as an error
+	// SeedTimeout is how long one request may take while the data is loaded.
+	// Loading is not the load test: it only has to finish.
+	SeedTimeout time.Duration
 	// MaxTimeoutPct is the gate: a scenario in which more than this share
 	// of requests time out (or can't even be sent because too many are
 	// still waiting) makes the service too slow, and the version fails.
@@ -44,7 +47,7 @@ type Config struct {
 
 // Default is the load psts grade uses unless told otherwise.
 func Default() Config {
-	return Config{Rate: 200, Warmup: 3 * time.Second, Duration: 10 * time.Second, Animals: 2000, Timeout: 100 * time.Millisecond, MaxTimeoutPct: 1}
+	return Config{Rate: 200, Warmup: 3 * time.Second, Duration: 10 * time.Second, Animals: 2000, Timeout: 100 * time.Millisecond, SeedTimeout: 10 * time.Second, MaxTimeoutPct: 1}
 }
 
 // Usage reads the service's CPU time and memory in use, for the CPU each
@@ -124,7 +127,9 @@ func Run(ctx context.Context, baseURL string, v suite.Version, cfg Config, names
 // once on it, to give a slow result a second chance.
 type Seeded struct {
 	// DB, when set, reads the database's usage, for its CPU per scenario.
-	DB       Usage
+	DB Usage
+	// Data is what the seed loaded.
+	Data     SeedData
 	w        *world
 	v        suite.Version
 	cfg      Config
@@ -141,11 +146,30 @@ func Seed(ctx context.Context, baseURL string, v suite.Version, cfg Config, prog
 		progress = func(Progress) {}
 	}
 	w := newWorld(baseURL, v, cfg)
+	start := time.Now()
 	if err := w.seed(ctx, progress); err != nil {
-		return nil, fmt.Errorf("seeding: %w", err)
+		return nil, &SeedError{Data: w.data(start), Err: err}
 	}
-	return &Seeded{w: w, v: v, cfg: cfg, progress: progress}, nil
+	return &Seeded{Data: w.data(start), w: w, v: v, cfg: cfg, progress: progress}, nil
 }
+
+// SeedData is what a seed loaded through the API, and how long it took.
+type SeedData struct {
+	Animals, Owners, Rooms, Reservations int
+	Requests                             int64
+	Seconds                              float64
+	Workers                              int           // requests in flight at once
+	Timeout                              time.Duration // per request
+}
+
+// SeedError is a seed that didn't finish: Data is how far it got.
+type SeedError struct {
+	Data SeedData
+	Err  error
+}
+
+func (e *SeedError) Error() string { return "seeding: " + e.Err.Error() }
+func (e *SeedError) Unwrap() error { return e.Err }
 
 // Measure runs the named scenarios (see Plan) for the seeded version, in
 // order. Names that don't apply at the version are skipped.
@@ -210,14 +234,14 @@ func Slow(rows []results.Bench, err error, cfg Config) []string {
 	return out
 }
 
-// Describe says what a scenario does, for the agent's report.
-func Describe(name string) string {
+// Describe says what a scenario does at v, for the agent's report.
+func Describe(name string, v suite.Version) string {
 	if name == Mixed {
 		var parts []string
-		for _, sc := range scenarios {
-			parts = append(parts, sc.name)
+		for _, n := range Applies(v) {
+			parts = append(parts, n+": "+Describe(n, v))
 		}
-		return "an even mix of the requests of the other scenarios (" + strings.Join(parts, ", ") + ") that exist at this version"
+		return "an even mix of the requests of every scenario at this version. " + strings.Join(parts, ". ")
 	}
 	for _, sc := range scenarios {
 		if sc.name == name {
@@ -375,8 +399,12 @@ type world struct {
 	v      suite.Version
 	cfg    Config
 	client *http.Client
+	loader *http.Client // for seeding: the same connections, a longer timeout
 
 	animals  string // "/dogs" or "/animals"
+	owners   int
+	booked   int
+	sent     atomic.Int64 // seed requests
 	seeded   []*animal
 	ready    []*animal // vaccinated: allowed in
 	rooms    []string
@@ -396,14 +424,31 @@ type animal struct {
 func newWorld(base string, v suite.Version, cfg Config) *world {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.MaxIdleConns, tr.MaxIdleConnsPerHost = maxInFlight, maxInFlight
-	w := &world{base: strings.TrimRight(base, "/"), v: v, cfg: cfg, client: &http.Client{Transport: tr, Timeout: cfg.Timeout}, animals: "/dogs"}
+	w := &world{base: strings.TrimRight(base, "/"), v: v, cfg: cfg, client: &http.Client{Transport: tr, Timeout: cfg.Timeout}, loader: &http.Client{Transport: tr, Timeout: cfg.SeedTimeout}, animals: "/dogs"}
 	if v.AtLeast("2.0.0") {
 		w.animals = "/animals"
 	}
 	return w
 }
 
+func (w *world) data(start time.Time) SeedData {
+	n := 0
+	for _, a := range w.seeded {
+		if a != nil {
+			n++
+		}
+	}
+	return SeedData{
+		Animals: n, Owners: w.owners, Rooms: len(w.rooms), Reservations: w.booked,
+		Requests: w.sent.Load(), Seconds: time.Since(start).Seconds(), Workers: seedWorkers, Timeout: w.cfg.SeedTimeout,
+	}
+}
+
 func (w *world) do(ctx context.Context, o op) (int, []byte, error) {
+	return w.send(ctx, w.client, o)
+}
+
+func (w *world) send(ctx context.Context, client *http.Client, o op) (int, []byte, error) {
 	var body io.Reader
 	if o.body != nil {
 		body = strings.NewReader(mustJSON(o.body))
@@ -422,7 +467,7 @@ func (w *world) do(ctx context.Context, o op) (int, []byte, error) {
 	for k, v := range w.cfg.Header {
 		req.Header.Set(k, v)
 	}
-	resp, err := w.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return 0, nil, err
 	}

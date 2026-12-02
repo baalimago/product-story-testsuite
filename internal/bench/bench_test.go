@@ -2,6 +2,7 @@ package bench
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -35,17 +36,23 @@ func fake(broken bool) (*httptest.Server, *atomic.Int64) {
 		case r.URL.Path == "/locations":
 			fmt.Fprint(w, `[{"id":"main"}]`)
 		case r.URL.Path == "/owners":
-			fmt.Fprint(w, `{"items":[{"id":"bench-owner"}],"next_cursor":null}`)
-		case strings.HasPrefix(r.URL.Path, "/owners/bench-owner/"):
-			// The imported animals, 100 a page: ids a0, a1, ...
+			// Owner i has the phone ending in i: its id is o<i>.
+			ph := strings.Fields(r.URL.Query().Get("phone"))
+			o, _ := strconv.Atoi(ph[len(ph)-1])
+			fmt.Fprintf(w, `{"items":[{"id":"o%d"}],"next_cursor":null}`, o)
+		case strings.HasPrefix(r.URL.Path, "/owners/o"):
+			// Its imported animals, two a page: "Bench i" has id a<i>.
+			o, _ := strconv.Atoi(strings.Split(strings.TrimPrefix(r.URL.Path, "/owners/o"), "/")[0])
 			from, _ := strconv.Atoi(r.URL.Query().Get("cursor"))
-			to := min(from+100, int(imported.Load()))
+			end := min((o+1)*perOwner, int(imported.Load()))
+			from = max(from, o*perOwner)
+			to := min(from+2, end)
 			var items []string
 			for i := from; i < to; i++ {
-				items = append(items, fmt.Sprintf(`{"id":"a%d"}`, i))
+				items = append(items, fmt.Sprintf(`{"id":"a%d","name":"Bench %d"}`, i, i))
 			}
 			next := "null"
-			if to < int(imported.Load()) {
+			if to < end {
 				next = fmt.Sprintf(`"%d"`, to)
 			}
 			fmt.Fprintf(w, `{"items":[%s],"next_cursor":%s}`, strings.Join(items, ","), next)
@@ -65,7 +72,7 @@ func fake(broken bool) (*httptest.Server, *atomic.Int64) {
 }
 
 func quick() Config {
-	return Config{Rate: 200, Warmup: 100 * time.Millisecond, Duration: 400 * time.Millisecond, Animals: 400, Timeout: time.Second}
+	return Config{Rate: 200, Warmup: 100 * time.Millisecond, Duration: 400 * time.Millisecond, Animals: 400, Timeout: time.Second, SeedTimeout: 5 * time.Second}
 }
 
 func TestRunMeasuresEveryScenario(t *testing.T) {
@@ -172,5 +179,40 @@ func TestImportSeedsAndReportsRun(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(names, " "), "reports") {
 		t.Errorf("scenarios at 4.1.0 = %v, want reports among them", names)
+	}
+}
+
+// Loading the data has its own timeout: a request slower than the gate's
+// doesn't fail the seed, and a failed seed says how far it got.
+func TestSeedHasItsOwnTimeout(t *testing.T) {
+	var slow atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(time.Duration(slow.Load()))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(201)
+		fmt.Fprint(w, `{"id":"x"}`)
+	}))
+	defer srv.Close()
+	cfg := Config{Rate: 50, Animals: 8, Timeout: 5 * time.Millisecond, SeedTimeout: 5 * time.Second}
+	slow.Store(int64(20 * time.Millisecond))
+	s, err := Seed(context.Background(), srv.URL, suite.MustVersion("1.1.0"), cfg, nil)
+	if err != nil {
+		t.Fatalf("a seed slower than the gate's timeout failed: %v", err)
+	}
+	if s.Data.Animals != 8 || s.Data.Owners != 2 || s.Data.Requests == 0 || s.Data.Seconds <= 0 {
+		t.Errorf("seed data %+v", s.Data)
+	}
+	cfg.SeedTimeout = time.Millisecond
+	_, err = Seed(context.Background(), srv.URL, suite.MustVersion("1.1.0"), cfg, nil)
+	var failed *SeedError
+	if !errors.As(err, &failed) || failed.Data.Requests == 0 || !strings.Contains(err.Error(), "no response after") {
+		t.Errorf("a seed past its own timeout: %v", err)
+	}
+}
+
+func TestDescribeMixedListsOnlyWhatExists(t *testing.T) {
+	d := Describe(Mixed, suite.MustVersion("1.2.0"))
+	if !strings.Contains(d, "rooms") || strings.Contains(d, "reservations:") || strings.Contains(d, "reports:") {
+		t.Errorf("mixed at 1.2.0: %s", d)
 	}
 }

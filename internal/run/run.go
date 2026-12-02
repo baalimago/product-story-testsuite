@@ -12,9 +12,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -82,6 +84,10 @@ type Config struct {
 	Series string
 	Repeat int
 	Of     int
+	// Replay is the results directory of an earlier run. Its code is graded
+	// again, version by version and Rounds+1 times each, with no agent: a
+	// check of the suite and the grader, not of an agent.
+	Replay string
 }
 
 // Session lengths.
@@ -96,6 +102,9 @@ const (
 var (
 	ErrBudget  = errors.New("token budget spent")
 	ErrNotPass = errors.New("not every version passes")
+	// ErrUnstable: a replay graded the same code differently from round to
+	// round.
+	ErrUnstable = errors.New("the same code got different results")
 )
 
 type runner struct {
@@ -137,6 +146,8 @@ type runner struct {
 	kept             []suite.Record
 	migrated         map[string]string
 
+	unstable []string // replay: versions graded differently between rounds
+
 	stepsFile *os.File
 	steps     []results.Step
 	rec       results.Run
@@ -146,6 +157,7 @@ type runner struct {
 // ErrBudget when the stop-loss fired and ErrNotPass when a version still
 // fails after its fix rounds.
 func Run(ctx context.Context, cfg Config, board *status.Board) error {
+	suite.Reset() // no test state from an earlier run in this process
 	r := &runner{cfg: cfg, root: cfg.Root, board: board}
 	if err := r.load(); err != nil {
 		return err
@@ -168,6 +180,9 @@ func Run(ctx context.Context, cfg Config, board *status.Board) error {
 	if cause := context.Cause(ctx); errors.Is(cause, ErrBudget) {
 		err = ErrBudget
 	}
+	if len(r.unstable) > 0 && (err == nil || errors.Is(err, ErrNotPass)) {
+		err = fmt.Errorf("%w: %s", ErrUnstable, strings.Join(r.unstable, ", "))
+	}
 	r.finish(err)
 	return err
 }
@@ -188,8 +203,14 @@ func (r *runner) load() error {
 }
 
 func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) error {
-	auth, key, err := harness.PickAuth(r.harness, r.cfg.Auth)
-	if err != nil {
+	// A replay runs no agent: it needs no credential and no harness image.
+	replay := r.cfg.Replay != ""
+	var auth harness.Auth
+	var key string
+	var err error
+	if replay {
+		auth.Name = "none (replay)"
+	} else if auth, key, err = harness.PickAuth(r.harness, r.cfg.Auth); err != nil {
 		return err
 	}
 	r.auth = auth
@@ -209,10 +230,13 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 	if err := r.lang.BuildImage(ctx); err != nil {
 		return fail(images, err)
 	}
-	if err := harness.BuildImage(ctx, r.harness, r.lang.Name, r.lang.Image); err != nil {
-		return fail(images, err)
+	r.langImage = r.lang.Image
+	if !replay {
+		if err := harness.BuildImage(ctx, r.harness, r.lang.Name, r.lang.Image); err != nil {
+			return fail(images, err)
+		}
+		r.agentImage = harness.Image(r.harness, r.lang.Name)
 	}
-	r.langImage, r.agentImage = r.lang.Image, harness.Image(r.harness, r.lang.Name)
 	if r.cfg.DB {
 		if err := sandbox.Pull(ctx, sandbox.PostgresImage); err != nil {
 			return fail(images, err)
@@ -224,22 +248,22 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 	r.rec = results.Run{
 		Schema: results.Schema, Run: filepath.Base(r.cfg.Out), PSTS: app.Version,
 		Language: r.lang.Name, LanguageName: r.langName, Harness: r.spec.Name,
-		HarnessVersion: r.harnessVersion(ctx), Model: r.cfg.Model, Auth: r.auth.Name,
+		HarnessVersion: r.harnessVersion(ctx), Replay: r.cfg.Replay, Model: r.cfg.Model, Auth: r.auth.Name,
 		Prompts: r.prompts.Version, MaxTokens: r.cfg.MaxTokens, Rounds: r.cfg.Rounds,
 		AgentCPUs: r.cfg.Agent.CPUs, AgentMemory: r.cfg.Agent.Memory,
 		BuildCPUs: r.cfg.Build.CPUs, BuildMemory: r.cfg.Build.Memory,
 		ServiceCPUs: r.cfg.Service.CPUs, ServiceMemory: r.cfg.Service.Memory,
 		BenchRate: r.cfg.Bench.Rate, BenchWarmupSeconds: r.cfg.Bench.Warmup.Seconds(),
 		BenchSeconds: r.cfg.Bench.Duration.Seconds(), BenchAnimals: r.cfg.Bench.Animals,
-		BenchTimeoutSeconds: r.cfg.Bench.Timeout.Seconds(), BenchMaxTimeoutPct: r.cfg.Bench.MaxTimeoutPct, BenchFull: r.cfg.BenchFull, Database: r.database(),
+		BenchTimeoutSeconds: r.cfg.Bench.Timeout.Seconds(), BenchSeedTimeoutSeconds: r.cfg.Bench.SeedTimeout.Seconds(), BenchMaxTimeoutPct: r.cfg.Bench.MaxTimeoutPct, BenchFull: r.cfg.BenchFull, Database: r.database(),
 		Series: r.cfg.Series, Repeat: r.cfg.Repeat, Session: r.cfg.Session,
 		Started: time.Now().UTC(),
-		Images: map[string]string{
-			r.langImage:  sandbox.ImageID(ctx, r.langImage),
-			r.agentImage: sandbox.ImageID(ctx, r.agentImage),
-		},
+		Images:  map[string]string{r.langImage: sandbox.ImageID(ctx, r.langImage)},
 	}
-	images.Done(true, r.langImage+", "+r.agentImage)
+	if r.agentImage != "" {
+		r.rec.Images[r.agentImage] = sandbox.ImageID(ctx, r.agentImage)
+	}
+	images.Done(true, strings.TrimSuffix(r.langImage+", "+r.agentImage, ", "))
 	if r.rec.HarnessVersion != "" {
 		r.board.Feed("psts  " + r.spec.Name + " " + r.rec.HarnessVersion)
 	}
@@ -318,11 +342,18 @@ func (r *runner) dropCaches() {
 		return
 	}
 	_ = sandbox.Chown(context.Background(), r.langImage, dir)
+	// Go's module cache is read-only, which RemoveAll can't get past.
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(path, 0o755)
+		}
+		return nil
+	})
 	_ = os.RemoveAll(dir)
 }
 
 func (r *runner) harnessVersion(ctx context.Context) string {
-	if len(r.spec.Version) == 0 {
+	if len(r.spec.Version) == 0 || r.cfg.Replay != "" {
 		return ""
 	}
 	args := append([]string{"run", "--rm", harness.Image(r.harness, r.lang.Name)}, r.spec.Version...)
@@ -431,6 +462,7 @@ func (r *runner) version(ctx context.Context, it *status.Item, v suite.Version, 
 	}
 
 	prompt := task
+	graded := "" // replay: the first grading's outcome
 	for round := 0; ; round++ {
 		tag := ""
 		if round > 0 {
@@ -441,19 +473,50 @@ func (r *runner) version(ctx context.Context, it *status.Item, v suite.Version, 
 			phases = append(phases, results.PhaseBench)
 		}
 		it.Plan(tag, phases...)
+		if r.cfg.Replay != "" {
+			if err := r.replay(ctx, it, v, round); err != nil {
+				return summary(), err
+			}
+			g, err := r.grade(ctx, it, v, round, round == r.cfg.Rounds)
+			if err != nil {
+				return summary(), err
+			}
+			outcome := fmt.Sprintf("%d/%d", g.Summary.Passed, g.Summary.Total)
+			if g.Slow != "" {
+				outcome += " too slow"
+			}
+			if round == 0 {
+				graded = outcome
+			} else if outcome != graded && !slices.Contains(r.unstable, v.String()) {
+				r.unstable = append(r.unstable, v.String())
+				r.board.Feed(fmt.Sprintf("psts  UNSTABLE %s: %s on the first grading, %s on grading %d of the same code", v, graded, outcome, round+1))
+			}
+			r.saveReport(v, round, g)
+			if round == r.cfg.Rounds {
+				if g.Snapshot != "" {
+					r.snapshot, r.kept, r.migrated = g.Snapshot, g.Kept, g.Migrated
+				}
+				return summary(), nil
+			}
+			continue
+		}
+		before := r.ws.tree(ctx)
 		if err := r.agent(ctx, it, v, round, prompt); err != nil {
 			return summary(), err
 		}
-		g, err := r.grade(ctx, it, v, round)
+		// A fix round that changes nothing is the agent giving up: more
+		// rounds would only repeat it.
+		last := round == r.cfg.Rounds
+		if round > 0 && before != "" && r.ws.tree(ctx) == before {
+			last = true
+			r.board.Feed("psts  the agent changed nothing: this is the version's last round")
+		}
+		g, err := r.grade(ctx, it, v, round, last)
 		if err != nil {
 			return summary(), err
 		}
-		name := fmt.Sprintf("%s-r%d", v, round)
-		_ = os.WriteFile(filepath.Join(r.cfg.Out, "reports", name+".md"), []byte(g.Report), 0o644)
-		if b, err := json.MarshalIndent(g.Summary, "", "  "); err == nil {
-			_ = os.WriteFile(filepath.Join(r.cfg.Out, "reports", name+".json"), b, 0o644)
-		}
-		if g.passed() || round == r.cfg.Rounds {
+		r.saveReport(v, round, g)
+		if g.passed() || last {
 			// The next version starts from this round's data. A round that
 			// never started a database leaves the previous data in place.
 			if g.Snapshot != "" {
@@ -479,6 +542,36 @@ func (r *runner) version(ctx context.Context, it *status.Item, v suite.Version, 
 			return summary(), err
 		}
 	}
+}
+
+func (r *runner) saveReport(v suite.Version, round int, g gradeResult) {
+	name := fmt.Sprintf("%s-r%d", v, round)
+	_ = os.WriteFile(filepath.Join(r.cfg.Out, "reports", name+".md"), []byte(g.Report), 0o644)
+	if b, err := json.MarshalIndent(g.Summary, "", "  "); err == nil {
+		_ = os.WriteFile(filepath.Join(r.cfg.Out, "reports", name+".json"), b, 0o644)
+	}
+}
+
+// replay stands in for the agent: on a version's first round it puts the
+// replayed run's code for that version in the workspace.
+func (r *runner) replay(ctx context.Context, it *status.Item, v suite.Version, round int) error {
+	start := time.Now()
+	phase := it.Begin(results.PhaseAgent, nil)
+	if round == 0 {
+		if err := r.ws.restore(ctx, filepath.Join(r.cfg.Replay, "workspace"), v.String()); err != nil {
+			phase.Done(false, firstLine(err.Error()))
+			return err
+		}
+		if err := r.ws.commit(ctx, "replay: "+v.String()); err != nil {
+			return err
+		}
+	}
+	s := r.newStep(v, round, results.PhaseAgent, start)
+	s.OK, s.Detail = true, "replayed"
+	s.WorkspaceFiles, s.WorkspaceLines, s.WorkspaceBytes = r.ws.stats(ctx)
+	r.step(s)
+	phase.Done(true, "replayed, no agent")
+	return nil
 }
 
 // agent runs the harness once in a fresh container on the workspace.
@@ -522,9 +615,10 @@ func (r *runner) agent(ctx context.Context, it *status.Item, v suite.Version, ro
 		}
 		networks = map[string]string{r.agentNet: ""}
 	}
+	resumed := r.resume(v, round)
 	c, err := sandbox.Run(ctx, sandbox.RunOpts{
 		Image: r.agentImage, Workspace: r.ws.dir, Mounts: mounts, Networks: networks,
-		Cmd: r.harness.Command(harness.Turn{Prompt: prompt, Model: r.cfg.Model, Resume: r.resume(v, round), Auth: r.auth}),
+		Cmd: r.harness.Command(harness.Turn{Prompt: prompt, Model: r.cfg.Model, Resume: resumed, Auth: r.auth}),
 		Env: env, CPUs: r.cfg.Agent.CPUs, Memory: r.cfg.Agent.Memory,
 	})
 	if err != nil {
@@ -716,6 +810,9 @@ func summarise(version string, steps []results.Step) results.Version {
 			vr.BuildSeconds += s.Seconds
 		case results.PhaseBench:
 			vr.Bench = s.Bench
+			if s.Round == 0 {
+				vr.FirstTryGate = vr.FirstTryTests && s.OK
+			}
 			if !s.OK {
 				vr.SlowRounds++
 				if s.Round == vr.FixRounds && vr.Passed {
@@ -725,6 +822,8 @@ func summarise(version string, steps []results.Step) results.Version {
 		case results.PhaseTest:
 			if s.Round == 0 {
 				vr.FirstTryPassed = s.TestsPassed
+				// Without a benchmark row the tests decide the first try.
+				vr.FirstTryTests, vr.FirstTryGate = s.OK, s.OK
 			}
 			vr.FinalPassed, vr.TestsTotal, vr.FixRounds, vr.Passed = s.TestsPassed, s.TestsTotal, s.Round, s.OK
 			vr.TooSlow = false // judged again by this round's benchmark

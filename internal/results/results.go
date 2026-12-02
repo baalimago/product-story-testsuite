@@ -85,8 +85,10 @@ type Step struct {
 	ServiceOOMKilled bool   `json:"service_oom_killed,omitempty"`
 	CrashTest        string `json:"crash_test,omitempty"`
 
-	// Bench phases: one entry per scenario.
-	Bench []Bench `json:"bench,omitempty"`
+	// Bench phases: one entry per scenario, and what loading the data took.
+	Bench        []Bench `json:"bench,omitempty"`
+	SeedSeconds  float64 `json:"seed_seconds,omitempty"`
+	SeedRequests int64   `json:"seed_requests,omitempty"`
 
 	Detail string `json:"detail,omitempty"`
 }
@@ -121,10 +123,16 @@ type Run struct {
 	// out, and a scenario may have at most BenchMaxTimeoutPct of them.
 	BenchTimeoutSeconds float64 `json:"bench_timeout_seconds,omitempty"`
 	BenchMaxTimeoutPct  float64 `json:"bench_max_timeout_pct,omitempty"`
-	BenchFull           bool    `json:"bench_full,omitempty"` // every scenario at every version
+	// BenchSeedTimeoutSeconds is how long one request may take while the
+	// benchmark data is loaded.
+	BenchSeedTimeoutSeconds float64 `json:"bench_seed_timeout_seconds,omitempty"`
+	BenchFull               bool    `json:"bench_full,omitempty"` // every scenario at every version
 	// Database is the Postgres image the service kept its data in; empty
 	// when it ran without one.
 	Database string `json:"database,omitempty"`
+	// Replay is the run whose code was graded again, with no agent (psts
+	// grade -replay); empty for a real run.
+	Replay string `json:"replay,omitempty"`
 	// Series is shared by runs started together with psts grade -runs N;
 	// Repeat is the run's place in it, from 1.
 	Series string `json:"series,omitempty"`
@@ -179,10 +187,14 @@ func (r Run) MainModel() string {
 
 // Version is how one spec version went, summed over its rounds.
 type Version struct {
-	Version         string  `json:"version"`
-	Passed          bool    `json:"passed"`
-	FixRounds       int     `json:"fix_rounds"`
-	FirstTryPassed  int     `json:"first_try_passed"`
+	Version        string `json:"version"`
+	Passed         bool   `json:"passed"`
+	FixRounds      int    `json:"fix_rounds"`
+	FirstTryPassed int    `json:"first_try_passed"`
+	// FirstTryTests: every test passed on the first try. FirstTryGate: the
+	// first try also passed the speed gate (or the version has none).
+	FirstTryTests   bool    `json:"first_try_tests"`
+	FirstTryGate    bool    `json:"first_try_gate"`
 	FinalPassed     int     `json:"final_passed"`
 	TestsTotal      int     `json:"tests_total"`
 	TokensTotal     int64   `json:"tokens_total"`

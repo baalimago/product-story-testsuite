@@ -18,7 +18,8 @@ highest run), and every run stays visible.
 `report.html` is one self-contained page:
 
 - **Groups:** one row per group: cost, tokens, agent time, versions passed,
-  fix rounds, first-try pass rate, lines of code, churn, tests written,
+  fix rounds, first-try pass rate, versions whose tests all passed first
+  try and versions that also passed the speed gate first try, lines of code, churn, tests written,
   dependencies, test-suite runs, curl calls, crashes, and how similar the
   group's solutions are. Hover a cell for median and range.
 - **Spread across runs:** one chart per metric, a row per group, a dot per
@@ -137,12 +138,13 @@ failed the speed gate, with the reason in `detail`.
 | `cpu_seconds`, `peak_mem_bytes`, `mem_gib_seconds` | agent, build, test, bench | from the container's cgroup. `test` holds the service's totals over start and tests; `bench` what seeding and the benchmarks added |
 | `db_cpu_seconds`, `db_peak_mem_bytes` | test, bench, with `-db` | the same for the database |
 | `workspace_files`, `workspace_lines`, `workspace_bytes` | agent | tracked files after the turn, without `SPEC/`, `TASK.md`, `REPORT.md`; lines of text files only |
-| `harness_cost_usd`, `harness_turns` | agent | what the harness reports about itself, when it does (Claude Code does) |
+| `harness_cost_usd`, `harness_turns` | agent | what the harness reports about itself for this turn, when it does (Claude Code does). A resumed session reports its total so far; psts records what the turn added |
 | `exit_code` | agent | the harness's exit status |
 | `tests_passed`, `tests_total`, `problems` | test | `problems` is the number of distinct root causes in the report |
 | `service_crashed`, `service_exit_code`, `service_oom_killed` | test, bench | the service died during the phase, with its exit code (a Rust panic is 101, a Go panic 2; 137 with `service_oom_killed` is the memory limit). Its last 200 log lines are kept in `logs/<v>-r<round>-<phase>-crash.log` |
 | `crash_test` | test | the first test whose request got no answer once the service was down: where it died |
 | `bench` | bench | one entry per scenario, fields below |
+| `seed_seconds`, `seed_requests` | bench | loading the benchmark data: how long it took and how many requests (how far it got, when it failed) |
 | `detail` | any | why a phase failed or stopped |
 
 ## run.json
@@ -155,9 +157,11 @@ Totals: `tokens_*`, `model_calls`, `harness_cost_usd`, `agent_seconds`,
 `agent_cpu_seconds`, `versions_passed`.
 
 `versions`, one per spec version: `passed`, `fix_rounds`,
-`first_try_passed`, `final_passed`, `tests_total`, `tokens_total`,
+`first_try_passed`, `first_try_tests` (every test passed on the first try), `first_try_gate` (and the speed gate too), `final_passed`, `tests_total`, `tokens_total`,
 `model_calls`, `harness_cost_usd`, `agent_seconds`, `agent_cpu_seconds`,
 `build_seconds`, `workspace_lines`, `service_peak_mem_bytes`, `service_crashes` (test and bench phases in which the service died, over all rounds), `slow_rounds` (rounds that failed the speed gate), `too_slow` (the last round did: the tests pass but the version fails), `bench`. `service_crashes` is also summed for the whole run.
+
+`replay`: the run whose code was graded again with no agent (`psts grade -replay`); empty for a real run.
 
 Repeats: `series` (shared by the runs of one `psts grade -runs N`) and
 `repeat` (1 to N). `session`: how long an agent session lasted (`major`,
@@ -165,7 +169,7 @@ Repeats: `series` (shared by the runs of one `psts grade -runs N`) and
 
 Benchmark load: `bench_rate`, `bench_warmup_seconds`, `bench_seconds`,
 `bench_animals` (`bench_rate` 0: benchmarks were off), and the speed gate:
-`bench_timeout_seconds`, `bench_max_timeout_pct`; `bench_full` when every
+`bench_timeout_seconds`, `bench_max_timeout_pct`, `bench_seed_timeout_seconds`; `bench_full` when every
 scenario ran at every version (`-bench-full`). `database`: the Postgres image the service kept its data in (`-db`),
 empty without one. Compare benchmark
 numbers only between runs with the same load and limits.

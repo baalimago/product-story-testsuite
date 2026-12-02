@@ -46,6 +46,50 @@ func (w *workspace) commit(ctx context.Context, msg string) error {
 	return w.git(ctx, "commit", "-q", "--allow-empty", "-m", msg)
 }
 
+// restore replaces the workspace's files with those of another workspace
+// at one of its tags.
+func (w *workspace) restore(ctx context.Context, from, tag string) error {
+	entries, err := os.ReadDir(w.dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.Name() != ".git" {
+			if err := os.RemoveAll(filepath.Join(w.dir, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	archive := exec.CommandContext(ctx, "git", "-C", from, "archive", "--format=tar", tag)
+	untar := exec.CommandContext(ctx, "tar", "-x", "-C", w.dir)
+	var errs bytes.Buffer
+	archive.Stderr, untar.Stderr = &errs, &errs
+	pipe, err := archive.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	untar.Stdin = pipe
+	if err := untar.Start(); err != nil {
+		return err
+	}
+	if err := archive.Run(); err != nil {
+		_ = untar.Wait()
+		return fmt.Errorf("no code for %s in %s: %w\n%s", tag, from, err, errs.String())
+	}
+	if err := untar.Wait(); err != nil {
+		return fmt.Errorf("unpack %s from %s: %w\n%s", tag, from, err, errs.String())
+	}
+	return nil
+}
+
+// tree identifies the committed content, whatever the commit.
+func (w *workspace) tree(ctx context.Context) string {
+	cmd := exec.CommandContext(ctx, "git", "rev-parse", "HEAD^{tree}")
+	cmd.Dir = w.dir
+	out, _ := cmd.Output()
+	return strings.TrimSpace(string(out))
+}
+
 func (w *workspace) write(name, content string) error {
 	path := filepath.Join(w.dir, name)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

@@ -29,7 +29,7 @@ func init() {
 				room := r.Obj(t)
 				t.Equal(r, "the room echoes its name", name, room["name"])
 				id, _ := room["id"].(string)
-				t.Equal(r, "Location header points at the new room", "/rooms/"+id, r.Header.Get("Location"))
+				created(t, r, "Location header points at the new room", "/rooms/"+id)
 				var got []any
 				cages, _ := room["cages"].([]any)
 				for _, c := range cages {

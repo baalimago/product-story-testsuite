@@ -61,6 +61,12 @@ func runMetrics(scenarios []string, newest string) []runMetric {
 			}
 			return pct(float64(a), float64(b))
 		}, pctF, "Share of all tests, over all versions, that passed before any feedback."},
+		{"Versions with every test passing first try", "Tests first try", func(r run) float64 {
+			return float64(r.countV(testsFirstTry))
+		}, plainF, "Versions whose tests all passed before any feedback, whatever the speed gate said."},
+		{"Versions passing first try, speed gate included", "Clean first try", func(r run) float64 {
+			return float64(r.countV(cleanFirstTry))
+		}, plainF, "Versions that needed no fix round: tests and speed gate passed at once."},
 		{"Lines of code at the end", "Code lines", func(r run) float64 {
 			return code(r.last(), func(a analysis.Version) float64 { return float64(a.CodeLines) })
 		}, countF, "Source lines that aren't blank or only a comment, at the last version."},
@@ -89,8 +95,10 @@ func runMetrics(scenarios []string, newest string) []runMetric {
 			return r.sumA(func(a analysis.Version) float64 { return float64(a.Builds) })
 		}, plainF, "Shell commands that compiled, type checked or installed dependencies."},
 		{"Service crashes", "Crashes", func(r run) float64 { return float64(r.ServiceCrashes) }, plainF, "Test and benchmark phases in which the service died."},
-		{"How fast changes get dearer as the code grows", "Cost slope", costSlope, money,
-			"Extra cost of a version per 1,000 lines of code the agent started it with (least squares over the versions). Near zero: a big codebase is no harder to change than a small one."},
+		{
+			"How fast changes get dearer as the code grows", "Cost slope", costSlope, money,
+			"Extra cost of a version per 1,000 lines of code the agent started it with (least squares over the versions). Near zero: a big codebase is no harder to change than a small one.",
+		},
 		{"Rewrites", "Rewrites", func(r run) float64 {
 			return r.sumA(func(a analysis.Version) float64 { return b2f(a.Rewrite) })
 		}, plainF, "Versions that kept less than 40% of the previous version's code: thrown away, not changed."},
@@ -164,6 +172,12 @@ func verMetrics(scenarios []string) []verMetric {
 		{"Fix rounds", func(v version) float64 { return float64(v.FixRounds) }, plainF},
 		{"Tests passed on the first try", func(v version) float64 {
 			return pct(float64(v.FirstTryPassed), float64(v.TestsTotal))
+		}, pctF},
+		{"Passed first try, speed gate included", func(v version) float64 {
+			if cleanFirstTry(v) {
+				return 100
+			}
+			return 0
 		}, pctF},
 		{"Lines of code", func(v version) float64 {
 			return code(v, func(a analysis.Version) float64 { return float64(a.CodeLines) })
@@ -252,3 +266,9 @@ func slope(xs, ys []float64) float64 {
 	}
 	return sxy / sxx
 }
+
+// testsFirstTry: every test passed before any feedback.
+func testsFirstTry(v version) bool { return v.TestsTotal > 0 && v.FirstTryPassed == v.TestsTotal }
+
+// cleanFirstTry: the tests and the speed gate passed with no fix round.
+func cleanFirstTry(v version) bool { return testsFirstTry(v) && v.FixRounds == 0 && v.Passed }

@@ -119,10 +119,16 @@ func TestResumeBySession(t *testing.T) {
 		round   int
 		want    bool
 	}{
-		{SessionRun, "2.0.0", 0, true}, {SessionRun, "1.1.0", 2, true},
-		{SessionMajor, "2.0.0", 0, false}, {SessionMajor, "2.0.0", 1, true}, {SessionMajor, "2.1.0", 0, true}, {SessionMajor, "1.1.1", 0, true},
-		{SessionVersion, "1.1.0", 0, false}, {SessionVersion, "1.1.0", 1, true},
-		{SessionTurn, "1.1.0", 0, false}, {SessionTurn, "1.1.0", 1, false},
+		{SessionRun, "2.0.0", 0, true},
+		{SessionRun, "1.1.0", 2, true},
+		{SessionMajor, "2.0.0", 0, false},
+		{SessionMajor, "2.0.0", 1, true},
+		{SessionMajor, "2.1.0", 0, true},
+		{SessionMajor, "1.1.1", 0, true},
+		{SessionVersion, "1.1.0", 0, false},
+		{SessionVersion, "1.1.0", 1, true},
+		{SessionTurn, "1.1.0", 0, false},
+		{SessionTurn, "1.1.0", 1, false},
 	} {
 		r := &runner{cfg: Config{Out: out, Session: c.session}}
 		r.spec.StateDir = "/psts-state"

@@ -27,12 +27,15 @@ for version in -from .. -to:
     bench    once the tests pass (from 1.1.0): seed through the API, then
              load at a fixed rate (the mixed scenario; every scenario
              at checkpoints); too many timeouts, twice, fail the
-             version (the speed gate)
+             version (the speed gate). The benchmark's data is dropped
+             afterwards
     while tests fail or the service is too slow, and rounds are left:
         REPORT.md + the fix prompt -> agent -> build -> start -> test -> bench
+        (a fix round in which the agent changes nothing is the last)
 write run.json and the summary
 
-psts grade -runs N does all of this N times, from scratch each time.
+psts grade -runs N does all of this N times, from scratch each time:
+nothing is shared between runs, the grader's own counters included.
 ```
 
 The run is meant to look like real development on one codebase. Every
@@ -68,8 +71,9 @@ re-reading is part of the measured cost.
 Runs with different `-session` values are separate groups in
 `psts report`.
 
-A version that still fails after its
-fix rounds does not stop the run: the next version starts from it, and
+A fix round in which the agent changes no file is graded and ends the
+version: it has given up, and further rounds would repeat it. A version
+that still fails after its fix rounds does not stop the run: the next version starts from it, and
 each version is scored separately.
 
 The default range is the first spec up to the newest version that has tests
@@ -88,8 +92,11 @@ back the data of earlier versions; `-db=false` runs without it.
   settings off (`fsync`, `synchronous_commit`, `full_page_writes`) so a
   slow host disk can't decide the speed gate. Every round of version N+1
   starts from the data the last round of version N left, so a bad
-  migration spoils its own round and nothing after it. When a round ends
-  psts saves the data: `db/<v>-r<round>.tar.gz` to restore from and
+  migration spoils its own round and nothing after it. What the benchmark
+  loads is not kept: psts copies the database aside before the benchmark
+  and saves that copy, so the next round or version starts from what the
+  tests left and every benchmark meets the same amount of data. When a
+  round ends psts saves the data: `db/<v>-r<round>.tar.gz` to restore from and
   `db/<v>-r<round>.sql` (`pg_dump`) to read. A round whose build failed
   never started a database, and the next version starts from the data
   before it.
@@ -119,9 +126,14 @@ Once a version's tests pass, the same running service is load tested. The
 benchmark is a **speed gate**: a service that can't keep up is too sluggish
 to ship, so if more than `-bench-max-timeouts` percent (default 1) of a
 scenario's requests get no response within `-bench-timeout` (default 100ms),
-or seeding the data does, the version fails and the agent gets a fix round.
+the version fails and the agent gets a fix round. Loading the data first is
+not the load test: its requests go out 16 at a time, as fast as the service
+answers, and each has `-bench-seed-timeout` (default 10s). Only a seed
+that can't finish fails the version.
 Its `REPORT.md` then says which scenario timed out, how many requests, the
-latencies, what the scenario does, and the load and limits. The task prompt
+latencies, what the scenario does, the load and limits, and what was loaded
+before it, how and in how long (or which seed request got no answer, after
+how long). The task prompt
 (from prompt `v2`) tells the agent up front that the service is load tested.
 Wrong statuses under load don't trip the gate; the tests judge correctness.
 
@@ -134,10 +146,12 @@ fast).
 The load generator is part of psts (Go, no extra tool). It seeds the
 service through its public API (`-bench-animals`, default 2000, a fixed
 random mix of species, sexes, weights, heat and friendliness, 80%
-vaccinated; rooms of 20 mixed cages from 1.2.0; heat periods and 4000
-existing reservations at 3.0.0). From 1.5.0 the animals arrive through
-the bulk import (up to 10,000 lines a request) under one owner of the
-run's own, and are listed back through that owner for their ids. Then it runs the scenarios one at a time: a
+vaccinated, four to an owner; rooms of 20 mixed cages from 1.2.0; heat
+periods and 4000 existing reservations at 3.0.0). From 1.5.0 the animals
+arrive through the bulk import (up to 10,000 lines a request) and are
+listed back through their owners for their ids. The seed lands on what
+the version's tests left and nothing else: earlier benchmarks' data is
+gone (see the database above). Then it runs the scenarios one at a time: a
 warm-up (`-bench-warmup`, 3s), then a constant arrival rate (`-bench-rate`,
 200 req/s) for `-bench-duration` (10s).
 
@@ -171,6 +185,22 @@ not an error; errors are transport failures, timeouts (100ms) and statuses the
 request should never get. Per scenario psts records p50, p90, p99, max and
 mean latency, successful responses per second, errors, and the CPU time the
 service spent, which gives CPU per request: the cost side of speed.
+
+## Replaying a run (`-replay`)
+
+```
+psts grade -replay results/go-claude-code-r1 go claude-code
+```
+
+grades the code of an earlier run again: each version's code as tagged in
+that run's `workspace/`, built, started, tested and benchmarked `-rounds`+1
+times, with no agent, no credential and no tokens. It checks the suite and
+the grader, not an agent. The same code must get the same result on every
+grading; a version that doesn't is reported as `UNSTABLE` and the command
+exits 1. Run one after changing tests, the benchmark or the grader, before
+spending a night of agent runs on them. Results go to `replays/`, in the
+usual layout (`harness_cost_usd` and tokens are zero, `replay` in
+`run.json` names the source).
 
 ## Output
 

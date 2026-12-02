@@ -37,6 +37,16 @@ func TestResult(t *testing.T) {
 	}
 }
 
+// A continued session reports its total so far: the turn costs what this
+// command added.
+func TestResultOfAContinuedSession(t *testing.T) {
+	log := `{"type":"result","num_turns":3,"total_cost_usd":4,"modelUsage":{"a":{"costUSD":3},"b":{"costUSD":1}},"model_usage_since_last_result":{"a":{"costUSD":0.25},"b":{"costUSD":0.5}}}`
+	r := harness.Read(claudeCode{}, log)
+	if !r.Reported || r.CostUSD != 0.75 || r.Models["a"] != 0.25 || r.Models["b"] != 0.5 {
+		t.Fatalf("%+v", r)
+	}
+}
+
 func TestAuthModes(t *testing.T) {
 	h := claudeCode{}
 	if err := harness.Check(h); err != nil {

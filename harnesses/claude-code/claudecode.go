@@ -75,6 +75,11 @@ func (claudeCode) Parse(line string) []harness.Event {
 		ModelUsage map[string]struct {
 			CostUSD float64 `json:"costUSD"`
 		} `json:"modelUsage"`
+		// With --continue the totals above are the session's so far; this
+		// is the part this command added.
+		Since map[string]struct {
+			CostUSD float64 `json:"costUSD"`
+		} `json:"model_usage_since_last_result"`
 	}
 	if json.Unmarshal([]byte(line), &ev) != nil {
 		return nil
@@ -105,9 +110,16 @@ func (claudeCode) Parse(line string) []harness.Event {
 		}
 	case "result":
 		e := harness.Event{Kind: harness.Done, CostUSD: ev.Cost, Turns: ev.NumTurns, Failed: ev.IsError}
-		if len(ev.ModelUsage) > 0 {
+		usage := ev.ModelUsage
+		if ev.Since != nil {
+			usage, e.CostUSD = ev.Since, 0
+			for _, u := range ev.Since {
+				e.CostUSD += u.CostUSD
+			}
+		}
+		if len(usage) > 0 {
 			e.Models = map[string]float64{}
-			for m, u := range ev.ModelUsage {
+			for m, u := range usage {
 				e.Models[m] = u.CostUSD
 			}
 		}

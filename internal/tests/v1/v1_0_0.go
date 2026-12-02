@@ -9,7 +9,7 @@ import (
 func init() {
 	add(
 		suite.Test{
-			ID: "v1/health/ok", Since: "1.0.0",
+			ID: "v1/health/ok", Since: "1.0.0", Until: "2.0.0", // /v1/health is in no spec
 			Title: "GET /health returns {\"status\":\"ok\"}",
 			Rule:  "`GET /health` returns `200` with `{\"status\": \"ok\"}` once the service accepts traffic.",
 			Run: func(t *suite.T) {
@@ -34,7 +34,7 @@ func init() {
 				}
 				t.Equal(r, "a new dog is not checked in", false, d["checked_in"])
 				id, _ := d["id"].(string)
-				t.Equal(r, "Location header points at the new dog", "/dogs/"+id, r.Header.Get("Location"))
+				created(t, r, "Location header points at the new dog", "/dogs/"+id)
 				ca, ok1 := parseTime(d["created_at"])
 				ua, ok2 := parseTime(d["updated_at"])
 				t.True(r, "created_at and updated_at are RFC 3339 timestamps", ok1 && ok2, "two RFC 3339 timestamps",

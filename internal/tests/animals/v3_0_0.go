@@ -22,7 +22,11 @@ var stayBase = time.Date(2040, 1, 1, 0, 0, 0, 0, time.UTC)
 // nights returns a stay of n nights starting offset days after a date
 // unique to this call, so stays from different tests never share nights.
 func nights(offset, n int) stay {
-	s := stayBase.AddDate(0, 0, int(seq.Add(40))+offset)
+	s := stayBase.AddDate(0, 0, int(stays.Add(40))+offset)
+	if s.AddDate(1, 0, 0).After(vaccinatedUntil) {
+		// A fault of the suite, not of the service: fail loudly.
+		panic("psts: the tests ran out of nights before " + date(vaccinatedUntil) + "; raise vaccinatedUntil")
+	}
 	return stay{s, s.AddDate(0, 0, n)}
 }
 
@@ -226,8 +230,8 @@ func init() {
 				room := createRoom(t, "large")
 				s := nights(0, 5)
 				a := createAnimal(t, "cat", nil)
-				addVaccination(t, a["id"], "rabies", time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC))
-				addVaccination(t, a["id"], "fvrcp", s.start.AddDate(0, 0, 1), time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC))
+				addVaccination(t, a["id"], "rabies", time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC), vaccinatedUntil)
+				addVaccination(t, a["id"], "fvrcp", s.start.AddDate(0, 0, 1), vaccinatedUntil)
 				r := t.Do("POST", "/reservations", s.body(a["id"], obj{"cage_id": cage(room, 1)["id"]}))
 				t.Error(r, 409, "vaccination_missing")
 				t.Equal(r, "`missing` lists fvrcp", []any{"fvrcp"}, r.Obj(t)["missing"])

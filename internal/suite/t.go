@@ -42,6 +42,9 @@ type T struct {
 
 func (t *T) Version() Version { return t.env.Version }
 
+// Prefix is where the API under test is mounted ("/v1"), or "".
+func (t *T) Prefix() string { return t.env.Prefix }
+
 // Workspace is the service's source folder ("" when unknown).
 func (t *T) Workspace() string { return t.root().Workspace }
 

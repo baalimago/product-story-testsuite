@@ -42,7 +42,9 @@ func (g gradeResult) passed() bool      { return g.testsPassed() && g.Slow == ""
 // grade copies the workspace, builds it, starts it and runs the hidden tests
 // for v, recording a step for each phase. Only harness faults are returned
 // as errors; everything the agent caused ends up in the report.
-func (r *runner) grade(ctx context.Context, it *status.Item, v suite.Version, round int) (res gradeResult, err error) {
+// last marks the version's final round, which is benchmarked even when its
+// tests fail.
+func (r *runner) grade(ctx context.Context, it *status.Item, v suite.Version, round int, last bool) (res gradeResult, err error) {
 	var report bytes.Buffer
 	var phase *status.Phase
 	tests := suite.Select(v, nil)
@@ -239,13 +241,22 @@ func (r *runner) grade(ctx context.Context, it *status.Item, v suite.Version, ro
 	// Benchmarks gate speed: once the tests pass, a service that times out
 	// under load fails the version and gets a fix round. The last round is
 	// benchmarked even when tests fail, for the numbers.
-	if r.benchAt(v) && (res.testsPassed() || round == r.cfg.Rounds) && svc.Running() {
+	if r.benchAt(v) && (res.testsPassed() || last) && svc.Running() {
+		// The benchmark's data doesn't stay: the next round or version starts
+		// from what the tests left, so every benchmark meets the same amount.
+		if db != nil {
+			if err := db.Keep(ctx); err != nil {
+				return res, err
+			}
+		}
 		atTestEnd, dbAtTestEnd = svc.Sampler.Usage(), db.Usage()
 		benched = r.newStep(v, round, results.PhaseBench, time.Now())
 		var err error
 		var phase *status.Phase
-		benched.Bench, phase, err = r.bench(ctx, it, v, svc, db, env.Header)
+		var seed bench.SeedData
+		benched.Bench, seed, phase, err = r.bench(ctx, it, v, svc, db, env.Header)
 		benched.Seconds = time.Since(benched.Started).Seconds()
+		benched.SeedSeconds, benched.SeedRequests = seed.Seconds, seed.Requests
 		if err != nil && ctx.Err() != nil {
 			return res, ctx.Err()
 		}
@@ -263,7 +274,7 @@ func (r *runner) grade(ctx context.Context, it *status.Item, v suite.Version, ro
 			if res.testsPassed() {
 				res.Slow = strings.Join(slow, "; ")
 				res.Report = strings.Replace(res.Report, " Nothing to fix.", " The service is too slow under load, though.", 1)
-				res.Report += r.slowReport(v, benched.Bench, slow, svc)
+				res.Report += r.slowReport(v, benched.Bench, seed, slow, svc)
 			}
 		}
 	}
@@ -272,19 +283,29 @@ func (r *runner) grade(ctx context.Context, it *status.Item, v suite.Version, ro
 
 // slowReport is the REPORT.md section for a service that failed the
 // benchmark gate.
-func (r *runner) slowReport(v suite.Version, rows []results.Bench, slow []string, svc *sandbox.Container) string {
+func (r *runner) slowReport(v suite.Version, rows []results.Bench, seed bench.SeedData, slow []string, svc *sandbox.Container) string {
 	c := r.cfg.Bench
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n## The service is too slow under load\n\n")
-	fmt.Fprintf(&b, "Every test passed, then the service was load tested and failed. %d animals were registered through the API first, then each scenario below ran at %d requests per second for %s after a %s warm-up, and a scenario over the limit ran once more. The service had %s CPUs and %s of memory. A request without a response within %s counts as timed out, and at most %g%% of requests in a scenario may time out.\n\n",
-		c.Animals, c.Rate, c.Duration, c.Warmup, r.cfg.Service.CPUs, r.cfg.Service.Memory, c.Timeout, c.MaxTimeoutPct)
+	fmt.Fprintf(&b, "Every test passed, then the service was load tested and failed. The service had %s CPUs and %s of memory", r.cfg.Service.CPUs, r.cfg.Service.Memory)
+	if r.cfg.DB {
+		fmt.Fprintf(&b, ", its database %s CPUs and %s", r.cfg.Database.CPUs, r.cfg.Database.Memory)
+	}
+	b.WriteString(".\n\n")
 	for _, s := range slow {
 		fmt.Fprintf(&b, "- %s\n", s)
 	}
-	if len(rows) > 0 {
+	fmt.Fprintf(&b, "\n**Loading the data.** On top of what the tests left, data is loaded through the API: %s. %d requests are in flight at once, sent as fast as the service answers, and each may take up to %s. ",
+		seedPlan(v, c), seed.Workers, seed.Timeout)
+	if len(rows) == 0 {
+		fmt.Fprintf(&b, "Loading stopped after %d requests and %.1fs, with %d animals, %d rooms and %d reservations in.\n", seed.Requests, seed.Seconds, seed.Animals, seed.Rooms, seed.Reservations)
+	} else {
+		fmt.Fprintf(&b, "That took %d requests and %.1fs.\n", seed.Requests, seed.Seconds)
+		fmt.Fprintf(&b, "\n**The load.** Each scenario below then ran at %d requests per second for %s after a %s warm-up, and a scenario over the limit ran once more. A request without a response within %s counts as timed out, and at most %g%% of a scenario's requests may time out.\n",
+			c.Rate, c.Duration, c.Warmup, c.Timeout, c.MaxTimeoutPct)
 		b.WriteString("\n| Scenario | What it does | Requests | Timed out | p50 | p99 |\n|---|---|---|---|---|---|\n")
 		for _, row := range rows {
-			fmt.Fprintf(&b, "| %s | %s | %d | %d | %s | %s |\n", row.Scenario, bench.Describe(row.Scenario),
+			fmt.Fprintf(&b, "| %s | %s | %d | %d | %s | %s |\n", row.Scenario, bench.Describe(row.Scenario, v),
 				row.Requests+row.Dropped, bench.Timeouts(row), msF(row.P50Ms), msF(row.P99Ms))
 		}
 	}
@@ -293,6 +314,21 @@ func (r *runner) slowReport(v suite.Version, rows []results.Bench, slow []string
 		fmt.Fprintf(&b, "\nThe service's last log lines:\n\n```\n%s\n```\n", logs)
 	}
 	return b.String()
+}
+
+// seedPlan says what the benchmark loads at v.
+func seedPlan(v suite.Version, c bench.Config) string {
+	parts := []string{fmt.Sprintf("%d animals of %d owners, most of them vaccinated", c.Animals, (c.Animals+3)/4)}
+	if v.AtLeast("1.5.0") {
+		parts[0] += fmt.Sprintf(", in one import of %d lines", c.Animals)
+	}
+	if v.AtLeast("1.2.0") {
+		parts = append(parts, fmt.Sprintf("%d rooms of 20 cages", max(5, c.Animals/50)))
+	}
+	if v.AtLeast("3.0.0") {
+		parts = append(parts, "heat periods", fmt.Sprintf("%d reservations of 1 to 30 nights in 2030 to 2032, half of them into a named room", 2*c.Animals))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // crashed records that the service died during a phase, keeps its last log
@@ -361,7 +397,7 @@ func (r *runner) fullBench(v suite.Version) bool {
 // bench runs the benchmarks against the started service. The caller ends
 // the returned phase, once it knows whether the service was fast enough.
 // header is the tests' login, which the load carries too.
-func (r *runner) bench(ctx context.Context, it *status.Item, v suite.Version, svc *sandbox.Container, db *sandbox.Postgres, header map[string]string) ([]results.Bench, *status.Phase, error) {
+func (r *runner) bench(ctx context.Context, it *status.Item, v suite.Version, svc *sandbox.Container, db *sandbox.Postgres, header map[string]string) ([]results.Bench, bench.SeedData, *status.Phase, error) {
 	cfg := r.cfg.Bench
 	cfg.Header = header
 	var mu sync.Mutex
@@ -384,7 +420,7 @@ func (r *runner) bench(ctx context.Context, it *status.Item, v suite.Version, sv
 	// load doesn't slow another's numbers.
 	unlock, err := benchLock(ctx, func() { r.board.Feed("psts  waiting for another run's benchmark to finish") })
 	if err != nil {
-		return nil, phase, err
+		return nil, bench.SeedData{}, phase, err
 	}
 	defer unlock()
 	plan := bench.Plan(v, r.fullBench(v))
@@ -399,6 +435,14 @@ func (r *runner) bench(ctx context.Context, it *status.Item, v suite.Version, sv
 		mu.Unlock()
 	})
 	var rows []results.Bench
+	var data bench.SeedData
+	var failed *bench.SeedError
+	if errors.As(err, &failed) {
+		data = failed.Data
+	} else if seeded != nil {
+		data = seeded.Data
+		r.board.Feed(fmt.Sprintf("psts  seeded in %.1fs: %d requests", data.Seconds, data.Requests))
+	}
 	if err == nil && seeded != nil && db != nil {
 		seeded.DB = func() (time.Duration, int64) {
 			u := db.Usage()
@@ -429,13 +473,13 @@ func (r *runner) bench(ctx context.Context, it *status.Item, v suite.Version, sv
 	}
 	if err != nil {
 		r.board.Feed("psts  benchmark failed: " + firstLine(err.Error()))
-		return rows, phase, err
+		return rows, data, phase, err
 	}
 	for _, b := range rows {
 		r.board.Feed(fmt.Sprintf("psts  %s: p50 %s · p99 %s · %.0f ok/s · %d timed out · %d errors · service CPU %.1fs",
 			b.Scenario, msF(b.P50Ms), msF(b.P99Ms), b.RPS, bench.Timeouts(b), b.Errors, b.CPUSeconds))
 	}
-	return rows, phase, nil
+	return rows, data, phase, nil
 }
 
 // benchLine is the bench phase's line on the board.

@@ -30,6 +30,19 @@ func add(tests ...suite.Test) {
 
 var seq atomic.Int64
 
+func init() { suite.OnReset(func() { seq.Store(0) }) }
+
+// created checks the Location header of a 201: the new resource's path.
+// Under /v1 the header may carry the mount's prefix or leave it out; the
+// spec doesn't say which.
+func created(t *suite.T, r *suite.Resp, what, path string) {
+	got := r.Header.Get("Location")
+	if p := t.Prefix(); p != "" && got == p+path {
+		return
+	}
+	t.Equal(r, what, path, got)
+}
+
 // uniq makes names unique per run so tests can find their own data even
 // though the service keeps state across tests.
 func uniq(prefix string) string {

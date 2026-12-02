@@ -21,7 +21,20 @@ const (
 	visits = "3.0.0"
 )
 
-var seq atomic.Int64
+// seq numbers names and stays numbers booked nights. Both start again with
+// every run (suite.Reset).
+var seq, stays atomic.Int64
+
+func init() {
+	suite.OnReset(func() {
+		seq.Store(0)
+		stays.Store(0)
+	})
+}
+
+// vaccinatedUntil is when the vaccinations the helpers give run out: after
+// any night a test can book (see nights).
+var vaccinatedUntil = time.Date(2999, 12, 31, 0, 0, 0, 0, time.UTC)
 
 func uniq(prefix string) string {
 	return fmt.Sprintf("%s-%d-%d", prefix, time.Now().UnixNano()%1_000_000, seq.Add(1))
@@ -90,7 +103,7 @@ func addVaccination(t *suite.T, id any, typ string, administered, expires time.T
 // until far ahead, so it is valid today and for any stay the tests book.
 func vaccinate(t *suite.T, a obj) {
 	for _, typ := range vaccines[a["species"].(string)] {
-		addVaccination(t, a["id"], typ, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC))
+		addVaccination(t, a["id"], typ, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC), vaccinatedUntil)
 	}
 }
 

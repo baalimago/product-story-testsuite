@@ -22,6 +22,7 @@ const (
 	pgPassword = "kennel"
 	pgDB       = "kennel"
 	pgAlias    = "db" // its host name on the network
+	pgKeep     = "kennel_keep"
 	pgData     = "/var/lib/postgresql/data"
 )
 
@@ -35,6 +36,7 @@ type Postgres struct {
 	Network string
 	*Container
 	volume string
+	kept   bool
 }
 
 // Env is what a client needs to reach the database.
@@ -93,8 +95,10 @@ func StartPostgres(ctx context.Context, network, snapshot string, limits Limits)
 		Env: map[string]string{
 			"POSTGRES_USER": pgUser, "POSTGRES_PASSWORD": pgPassword, "POSTGRES_DB": pgDB,
 		},
-		Cmd: []string{"postgres", "-c", "fsync=off", "-c", "synchronous_commit=off",
-			"-c", "full_page_writes=off", "-c", "max_connections=200"},
+		Cmd: []string{
+			"postgres", "-c", "fsync=off", "-c", "synchronous_commit=off",
+			"-c", "full_page_writes=off", "-c", "max_connections=200",
+		},
 		CPUs: limits.CPUs, Memory: limits.Memory,
 		Networks: map[string]string{network: pgAlias},
 	})
@@ -136,12 +140,33 @@ func (p *Postgres) wait(ctx context.Context, timeout time.Duration) error {
 	}
 }
 
+// Keep copies the database aside as it is now. Snapshot then saves that
+// copy: whatever is written after Keep (the benchmark's data) is dropped.
+func (p *Postgres) Keep(ctx context.Context) error {
+	script := fmt.Sprintf("set -eo pipefail; createdb -U %[1]s -T template0 %[2]s; pg_dump -U %[1]s -d %[3]s | psql -q -v ON_ERROR_STOP=1 -U %[1]s -d %[2]s >/dev/null; psql -q -U %[1]s -d %[2]s -c ANALYZE",
+		pgUser, pgKeep, pgDB)
+	if out, err := docker(ctx, "exec", p.ID, "bash", "-c", script); err != nil {
+		_, _ = docker(ctx, "exec", p.ID, "dropdb", "-U", pgUser, "--if-exists", pgKeep)
+		return fmt.Errorf("copy database aside: %w\n%s", err, tail(out, 10))
+	}
+	p.kept = true
+	return nil
+}
+
 // Snapshot writes a plain SQL dump (for reading) to dir/name.sql, then
 // stops the server cleanly and saves its data directory to
 // dir/name.tar.gz (for restoring). The database can't be used after.
 func (p *Postgres) Snapshot(ctx context.Context, dir, name string) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
+	}
+	if p.kept {
+		out, err := docker(ctx, "exec", p.ID, "psql", "-q", "-v", "ON_ERROR_STOP=1", "-U", pgUser, "-d", "postgres",
+			"-c", "DROP DATABASE "+pgDB+" WITH (FORCE)", "-c", "ALTER DATABASE "+pgKeep+" RENAME TO "+pgDB)
+		if err != nil {
+			return "", fmt.Errorf("drop the benchmark's data: %w\n%s", err, tail(out, 10))
+		}
+		p.kept = false
 	}
 	var dump, errOut bytes.Buffer
 	cmd := exec.CommandContext(ctx, "docker", "exec", p.ID, "pg_dump", "-U", pgUser, "-d", pgDB, "--no-owner")

@@ -23,16 +23,26 @@ type scenario struct {
 // The checkpoints of docs/ROADMAP.md. Each runs at its version and every
 // version after.
 var scenarios = []scenario{
-	{name: "lookup", since: "1.1.0", next: lookup,
-		what: "filtered, paginated listings (vaccinated=true, limit=20, following next cursors), reads by id, and animals checked in and out (booked and cancelled from 3.0.0)"},
-	{name: "rooms", since: "1.2.0", next: roomsOp,
-		what: "room listings, single rooms and animal locations (for a date from 3.0.0) while animals move in and out"},
-	{name: "placement", since: "2.1.0", next: placement,
-		what: "placing animals into named rooms under the species, heat and friendliness rules, plus friendliness-filtered listings and room reads"},
-	{name: "reservations", since: "3.0.0", next: reservations,
-		what: "new reservations over date ranges against thousands of existing ones, reservation listings by date and room, and room reads for a date"},
-	{name: "reports", since: "4.1.0", next: reports,
-		what: "occupancy reports over one to three months and revenue reports by month over years and by day over a month, while reservations are booked, moved and cancelled"},
+	{
+		name: "lookup", since: "1.1.0", next: lookup,
+		what: "filtered, paginated listings (vaccinated=true, limit=20, following next cursors), reads by id, and animals checked in and out (booked and cancelled from 3.0.0)",
+	},
+	{
+		name: "rooms", since: "1.2.0", next: roomsOp,
+		what: "room listings, single rooms and animal locations (for a date from 3.0.0) while animals move in and out",
+	},
+	{
+		name: "placement", since: "2.1.0", next: placement,
+		what: "placing animals into named rooms under the species, heat and friendliness rules, plus friendliness-filtered listings and room reads",
+	},
+	{
+		name: "reservations", since: "3.0.0", next: reservations,
+		what: "new reservations over date ranges against thousands of existing ones, reservation listings by date and room, and room reads for a date",
+	},
+	{
+		name: "reports", since: "4.1.0", next: reports,
+		what: "occupancy reports over one to three months and revenue reports by month over years and by day over a month, while reservations are booked, moved and cancelled",
+	},
 }
 
 var (
@@ -231,18 +241,25 @@ func mustJSON(v any) string {
 // sequence, so every run starts from the same data.
 func (w *world) seed(ctx context.Context, progress func(Progress)) error {
 	rng := rand.New(rand.NewPCG(42, 0x5eed))
-	var done atomic.Int64
-	report := func() { progress(Progress{Scenario: "seed", Done: done.Load()}) }
+	report := func() { progress(Progress{Scenario: "seed", Done: w.sent.Load()}) }
 	call := func(o op) ([]byte, error) {
-		status, body, err := w.do(ctx, o)
-		done.Add(1)
+		start := time.Now()
+		status, body, err := w.send(ctx, w.loader, o)
+		n := w.sent.Add(1)
 		if err != nil {
-			return nil, fmt.Errorf("%s %s: %w", o.method, o.path, err)
+			return nil, fmt.Errorf("%s %s: no response after %s (request %d of the seed): %w", o.method, o.path, time.Since(start).Round(time.Millisecond), n, err)
 		}
 		if !contains(o.ok, status) {
 			return nil, fmt.Errorf("%s %s: status %d: %.200s", o.method, o.path, status, body)
 		}
 		return body, nil
+	}
+
+	// A household of a few animals per owner, with phone numbers of this
+	// seed's own.
+	tag := time.Now().UnixNano() % 100_000
+	owner := func(i int) map[string]any {
+		return map[string]any{"name": fmt.Sprintf("Bench Owner %d", i), "phone": fmt.Sprintf("+358 41 %05d %04d", tag, i)}
 	}
 
 	// Rooms first, so check-ins have somewhere to go.
@@ -287,7 +304,7 @@ func (w *world) seed(ctx context.Context, progress func(Progress)) error {
 			"name":     fmt.Sprintf("Bench %d", i),
 			"sex":      pick(rng, []string{"male", "female"}),
 			"neutered": rng.IntN(10) < 6,
-			"owner":    map[string]any{"name": "Bench Owner", "phone": "+358 40 0000000"},
+			"owner":    owner(i / perOwner),
 		}
 		if w.v.AtLeast("2.0.0") && rng.IntN(10) < 3 {
 			j.species = "cat"
@@ -316,16 +333,15 @@ func (w *world) seed(ctx context.Context, progress func(Progress)) error {
 		jobs[i] = j
 	}
 	w.seeded = make([]*animal, len(jobs))
+	w.owners = (len(jobs) + perOwner - 1) / perOwner
 	if w.v.AtLeast("1.5.0") {
-		// One owner of this run's own holds every seeded animal, so they can
-		// be listed back after an import that doesn't return ids.
-		ph := fmt.Sprintf("+358 41 %07d", time.Now().UnixNano()%10_000_000)
+		// An import doesn't return ids, so the animals are listed back
+		// through their owners and matched by name.
 		lines := make([]string, len(jobs))
 		for i := range jobs {
-			jobs[i].in["owner"] = map[string]any{"name": "Bench Owner", "phone": ph}
 			lines[i] = mustJSON(jobs[i].in)
 		}
-		ids, err := w.importAll(ctx, call, lines, ph)
+		ids, err := w.importAll(ctx, call, report, lines, owner)
 		if err != nil {
 			return err
 		}
@@ -398,6 +414,7 @@ func (w *world) seed(ctx context.Context, progress func(Progress)) error {
 		}); err != nil {
 			return err
 		}
+		w.booked = n
 	}
 	report()
 	return nil
@@ -407,8 +424,9 @@ func (w *world) seed(ctx context.Context, progress func(Progress)) error {
 const importLimit = 10_000
 
 // importAll imports the lines in batches and returns the new animals' ids in
-// line order, listed back through the owner with phone ph.
-func (w *world) importAll(ctx context.Context, call func(op) ([]byte, error), lines []string, ph string) ([]string, error) {
+// line order. Line i is "Bench i" of owner(i / perOwner); the ids are listed
+// back owner by owner.
+func (w *world) importAll(ctx context.Context, call func(op) ([]byte, error), tick func(), lines []string, owner func(int) map[string]any) ([]string, error) {
 	for i := 0; i < len(lines); i += importLimit {
 		chunk := lines[i:min(i+importLimit, len(lines))]
 		body, err := call(op{method: "POST", path: w.animals + "/import", raw: strings.Join(chunk, "\n") + "\n", ctype: "application/x-ndjson", ok: []int{200}})
@@ -422,51 +440,72 @@ func (w *world) importAll(ctx context.Context, call func(op) ([]byte, error), li
 			return nil, fmt.Errorf("import: %d of %d lines imported: %.300s", res.Imported, len(chunk), body)
 		}
 	}
-	body, err := call(op{method: "GET", path: "/owners?" + url.Values{"phone": {ph}}.Encode(), ok: []int{200}})
-	if err != nil {
-		return nil, err
-	}
-	var owners struct {
-		Items []struct {
-			ID string `json:"id"`
-		} `json:"items"`
-	}
-	if json.Unmarshal(body, &owners) != nil || len(owners.Items) != 1 {
-		return nil, fmt.Errorf("GET /owners?phone=: want the bench owner: %.200s", body)
-	}
-	var ids []string
-	cursor := ""
-	for {
-		q := url.Values{"limit": {"100"}}
-		if cursor != "" {
-			q.Set("cursor", cursor)
-		}
-		body, err := call(op{method: "GET", path: "/owners/" + owners.Items[0].ID + w.animals + "?" + q.Encode(), ok: []int{200}})
+	ids := make([]string, len(lines))
+	var found atomic.Int64
+	err := parallel(ctx, (len(lines)+perOwner-1)/perOwner, tick, func(o int) error {
+		ph := fmt.Sprint(owner(o)["phone"])
+		body, err := call(op{method: "GET", path: "/owners?" + url.Values{"phone": {ph}}.Encode(), ok: []int{200}})
 		if err != nil {
-			return nil, err
+			return err
 		}
-		var page struct {
+		var owners struct {
 			Items []struct {
 				ID string `json:"id"`
 			} `json:"items"`
-			Next *string `json:"next_cursor"`
 		}
-		if err := json.Unmarshal(body, &page); err != nil {
-			return nil, fmt.Errorf("listing the bench owner's animals: %w", err)
+		if json.Unmarshal(body, &owners) != nil || len(owners.Items) != 1 {
+			return fmt.Errorf("GET /owners?phone=%s: want the one bench owner with that phone: %.200s", ph, body)
 		}
-		for _, it := range page.Items {
-			ids = append(ids, it.ID)
+		cursor := ""
+		for {
+			q := url.Values{"limit": {"100"}}
+			if cursor != "" {
+				q.Set("cursor", cursor)
+			}
+			body, err := call(op{method: "GET", path: "/owners/" + owners.Items[0].ID + w.animals + "?" + q.Encode(), ok: []int{200}})
+			if err != nil {
+				return err
+			}
+			var page struct {
+				Items []struct {
+					ID   string `json:"id"`
+					Name string `json:"name"`
+				} `json:"items"`
+				Next *string `json:"next_cursor"`
+			}
+			if err := json.Unmarshal(body, &page); err != nil {
+				return fmt.Errorf("listing a bench owner's animals: %w", err)
+			}
+			for _, it := range page.Items {
+				var i int
+				if _, err := fmt.Sscanf(it.Name, "Bench %d", &i); err != nil || i < 0 || i >= len(ids) || i/perOwner != o {
+					return fmt.Errorf("bench owner %d has an animal named %q that it didn't import", o, it.Name)
+				}
+				if ids[i] == "" {
+					found.Add(1)
+				}
+				ids[i] = it.ID
+			}
+			if page.Next == nil || *page.Next == "" {
+				return nil
+			}
+			cursor = *page.Next
 		}
-		if page.Next == nil || *page.Next == "" {
-			break
-		}
-		cursor = *page.Next
+	})
+	if err != nil {
+		return nil, err
 	}
-	if len(ids) != len(lines) {
-		return nil, fmt.Errorf("the bench owner has %d animals after importing %d", len(ids), len(lines))
+	if int(found.Load()) != len(lines) {
+		return nil, fmt.Errorf("the bench owners have %d animals after importing %d", found.Load(), len(lines))
 	}
 	return ids, nil
 }
+
+// perOwner is how many seeded animals share an owner.
+const perOwner = 4
+
+// seedWorkers is how many seed requests are in flight at once.
+const seedWorkers = 16
 
 // parallel runs fn for 0..n-1 on a few workers and stops at the first error.
 func parallel(ctx context.Context, n int, tick func(), fn func(int) error) error {
@@ -474,7 +513,7 @@ func parallel(ctx context.Context, n int, tick func(), fn func(int) error) error
 	defer cancel(nil)
 	next := atomic.Int64{}
 	var wg sync.WaitGroup
-	for range 16 {
+	for range seedWorkers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

@@ -48,6 +48,20 @@ func (tc Test) AppliesTo(v Version) bool {
 
 var registry []Test
 
+var resets []func()
+
+// OnReset registers fn to run before every run. A test package that keeps
+// counters registers one, so no run starts from another's state.
+func OnReset(fn func()) { resets = append(resets, fn) }
+
+// Reset puts the test packages back to their starting state. psts grade
+// calls it at the start of each run.
+func Reset() {
+	for _, fn := range resets {
+		fn()
+	}
+}
+
 // Add registers tests. Call from init() in a test package.
 func Add(tests ...Test) {
 	for _, tc := range tests {
