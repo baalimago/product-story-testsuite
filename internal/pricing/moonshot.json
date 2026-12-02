@@ -1,0 +1,13 @@
+{
+  "provider": "moonshot",
+  "as_of": "2026-12-01",
+  "source": "https://platform.moonshot.ai/docs/pricing (list prices), as compiled at https://benchlm.ai/moonshot/api-pricing and https://developer.puter.com/tutorials/kimi-api-pricing/",
+  "note": "USD per million tokens. Moonshot charges no cache writes; cache_read is the cache-hit input price.",
+  "models": {
+    "kimi-k3.1-pro":            {"input": 2,    "output": 10, "cache_read": 0.20},
+    "kimi-k3.1-pro-highspeed":  {"input": 4,    "output": 20, "cache_read": 0.20},
+    "kimi-k3":                  {"input": 3,    "output": 15, "cache_read": 0.30},
+    "kimi-k2.7-code":           {"input": 0.95, "output": 4,  "cache_read": 0.19},
+    "kimi-k2.6":                {"input": 0.95, "output": 4,  "cache_read": 0.16}
+  }
+}

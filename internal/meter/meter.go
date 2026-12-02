@@ -229,7 +229,13 @@ func (c *usageCounter) observe(data []byte) Tokens {
 		cacheRead := num(u, "cache_read_input_tokens") + nested(u, "prompt_tokens_details", "cached_tokens") + nested(u, "input_tokens_details", "cached_tokens")
 		input := num(u, "input_tokens") + num(u, "prompt_tokens")
 		if _, openai := u["prompt_tokens"]; openai {
-			input -= nested(u, "prompt_tokens_details", "cached_tokens") // OpenAI's prompt count includes cached
+			cached := nested(u, "prompt_tokens_details", "cached_tokens")
+			if cached == 0 {
+				// Moonshot (Kimi) puts the cache hits next to prompt_tokens.
+				cached = num(u, "cached_tokens")
+				cacheRead += cached
+			}
+			input -= cached // OpenAI's prompt count includes cached
 		} else if _, resp := u["input_tokens_details"]; resp {
 			input -= nested(u, "input_tokens_details", "cached_tokens")
 		}

@@ -105,6 +105,7 @@ Test `Parse` against output captured from a real run of the harness.
 | `pi` | done: Anthropic, OpenAI or DeepSeek API key; priced at list price |
 | `deepseek` | done: DeepSeek API key; DeepSeek Harness (dsh), priced at list price |
 | `clai` | done: Anthropic or OpenAI API key; priced at list price |
+| `kimi` | done: Moonshot API key; Kimi Code CLI, priced at list price |
 | `opencode` | folder reserved, not implemented yet |
 
 ## Claude Code: API key or subscription
