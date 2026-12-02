@@ -1,18 +1,16 @@
 {"type":"psts_start","model":"claude-sonnet-5-5"}
 {"type":"reply_delta","text":"Writing the server.\nThen testing."}
-{"type":"reply_delta","text":"{\"content\":\"package main\\n\\nfunc main() {}\\n\",\"file_path\":\"main.go\"}"}
-{"type":"reply","text":"Writing the server.\nThen testing.{\"content\":\"package main\\n\\nfunc main() {}\\n\",\"file_path\":\"main.go\"}"}
+{"type":"reply","text":"Writing the server.\nThen testing."}
 {"type":"tool_call","name":"write_file","inputs":{"content":"package main\n\nfunc main() {}\n","file_path":"main.go"}}
 {"type":"tool_result","name":"write_file","ok":true,"output":"Successfully wrote 29 bytes to main.go"}
-{"type":"reply_delta","text":"{\"command\":\"cat main.go \\u0026\\u0026 go version\"}"}
-{"type":"reply","text":"{\"command\":\"cat main.go \\u0026\\u0026 go version\"}"}
 {"type":"tool_call","name":"cmd","inputs":{"command":"cat main.go && go version"}}
 {"type":"tool_result","name":"cmd","ok":true,"output":"package main\n\nfunc main() {}\ngo version go1.24.7 linux/amd64\n"}
-{"type":"reply_delta","text":"{\"file\":\"/nope/missing.txt\"}"}
-{"type":"reply","text":"{\"file\":\"/nope/missing.txt\"}"}
 {"type":"tool_call","name":"cat","inputs":{"file":"/nope/missing.txt"}}
 {"type":"tool_result","name":"cat","ok":false,"output":"ERROR: failed to run tool: cat, error: failed to run cat: exit status 1, output: cat: /nope/missing.txt: No such file or directory\n","error":"failed to run tool: cat, error: failed to run cat: exit status 1, output: cat: /nope/missing.txt: No such file or directory"}
-{"type":"reply_delta","text":"Done: the server builds."}
+{"type":"reply_delta","text":"All builds."}
+{"type":"reply","text":"All builds."}
+{"type":"tool_call","name":"complete_task","inputs":{"status":"achieved","summary":"Server written and builds."}}
+{"type":"tool_result","name":"complete_task","ok":true,"output":"recorded"}
 {"type":"reply","text":"Done: the server builds."}
-{"type":"chat","id":"01a2365d-6d33-718f-aa9b-f9977eceb1de"}
-{"type":"diagnostic","name":"clai.run_summary","subsystem":"clai","level":"info","message":"query done in 0s","facts":{"outcome":"done","chat_id":"01a2365d-6d33-718f-aa9b-f9977eceb1de","duration_ms":15,"tokens_in":600,"tokens_cached":200,"tokens_out":160,"tool_calls":3,"tool_failures":1,"tools":{"write_file":1,"cmd":1,"cat":1}}}
+{"type":"chat","id":"01a23673-c4cd-77a3-8a80-c0b185ef34af"}
+{"type":"diagnostic","name":"clai.run_summary","subsystem":"clai","level":"info","message":"loop achieved after 1/10 iterations in 0s","facts":{"end":"achieved","iterations":1,"max_iterations":10,"duration_ms":20,"tokens_in":750,"tokens_cached":250,"tokens_out":200,"tool_calls":4,"tool_failures":1,"tools":{"write_file":1,"cmd":1,"cat":1,"complete_task":1}}}

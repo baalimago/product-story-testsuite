@@ -1,60 +1,74 @@
 # clai
 
 [clai](https://github.com/baalimago/clai), built with `go install` in a Go
-build stage (`CLAI_VERSION` build arg, default latest) and copied onto the
-language image, with `ripgrep tree jq file rsync` so all of its file tools
-load. One turn is
+build stage (`CLAI_VERSION` build arg, default `main` until
+baalimago/clai#194 is released) and copied onto the language image, with
+`ripgrep tree jq file rsync` so all of its file tools load. clai is the
+harness for running "vanilla" models: psts sets the system prompt, clai
+supplies the tools and the agent loop. One turn is
 
 ```
-clai -json query -t='*' -summarize=false -qs -cm=<model> [-re] -- "<prompt>"
+clai -json query -l -ro -prp=/opt/psts/clai-profile.json -t='*' -summarize=false -cm=<model> [-re] -- "<prompt>"
 ```
 
 ```
-ANTHROPIC_API_KEY=sk-ant-… psts grade go clai                         # claude-sonnet-5-5
+ANTHROPIC_API_KEY=sk-ant-… psts grade go clai                        # claude-sonnet-5-5
 ANTHROPIC_API_KEY=sk-ant-… psts grade go clai -model claude-opus-5-5
-OPENAI_API_KEY=sk-…        psts grade go clai -auth openai             # gpt-6-luna
+OPENAI_API_KEY=sk-…        psts grade go clai -auth openai            # gpt-6-luna
+DEEPSEEK_API_KEY=sk-…      psts grade go clai -auth deepseek          # deepseek-flash
 ```
 
-- **Auth.** `anthropic` (`ANTHROPIC_API_KEY`) or `openai`
-  (`OPENAI_API_KEY`), whichever is set, Anthropic first. `-model` has to be
-  that provider's model: clai picks the vendor from the model name. Without
-  `-model` it is clai's default for the provider.
+- **Auth.** `anthropic`, `openai` or `deepseek`, whichever key is set, in
+  that order. `-model` has to be that provider's model: clai picks the vendor
+  from the model name. Without `-model` it is clai's default for the
+  provider.
+- **System prompt.** [`profile.json`](profile.json), copied into the image
+  and passed with `-prp`: a short, model-neutral "you work alone, decide for
+  yourself, build and run what you write" prompt, plus every tool. Edit it
+  to change what the models are told; clai adds its loop instructions after
+  it.
+- **Loop.** `-l`: clai iterates until the model calls `complete_task`
+  (achieved or blocked) or `-max-iterations` (clai's default, 10) runs out.
+  Each iteration is a fresh session handed the previous one's closing
+  summary. The run summary clai prints at the end closes the turn; anything
+  but `achieved` marks it failed.
+- **Output.** `-ro` keeps stdout for the replies: one `reply` record per
+  step instead of a stream of deltas. Tool calls and results come on stderr,
+  which psts merges.
 - **Pointing clai at the meter.** clai has no base URL variable. Each model's
   URL is in `<config>/<vendor>_<family>_<model>.json`, written with defaults
   the first time a model is used. So every turn, a `sh -c` wrapper deletes
-  the provider's model files, has clai write fresh ones in a run without the
-  API key (it stops before any request), and swaps the provider's host in
-  them for the meter. Then it prints `{"type":"psts_start","model":…}`, since
-  clai's stream doesn't name the model.
-- **Tools.** `-t='*'`: every built-in tool (`cmd`, `write_file`,
-  `apply_patch`, `sed`, `rg`, `go`, `async_cmd`, …). The `cmd`, `go` and
-  `async_cmd` calls are the shell commands in `psts report`.
+  the provider's model files, has clai write fresh ones in a run that can't
+  reach anything (no key, a proxy that isn't there, stopped as soon as the
+  file exists, since DeepSeek's key is optional), and swaps the provider's
+  host in them for the meter. Then it prints `{"type":"psts_start","model":…}`,
+  since clai's stream doesn't name the model.
 - **State.** `CLAI_CONFIG_DIR` and `CLAI_CACHE_DIR` are in the state folder.
   A resumed turn is `-re`, a reply to the previous query, which continues its
-  conversation.
-- **Defaults kept.** clai's own system prompt ("You are an assistant for a
-  CLI tool. Answer concisely…"), its per-model request settings (Anthropic:
-  `max_tokens` 8192, temperature 0.5) and no tool-call or token limit.
-  Conversation titles (`-summarize`) are off: they are extra model calls
-  that aren't the agent's work.
-- **Cost.** The run summary (`-qs`) ends the turn. Its cost estimate isn't
-  used: the run is priced from the meter's tokens at list price
-  (`internal/pricing/anthropic.json`, `openai.json`).
+  conversation (inside the loop too).
+- **Kept from clai.** Per-model request settings (Anthropic: `max_tokens`
+  8192, temperature 0.5), no tool-call or token limit. Conversation titles
+  (`-summarize`) are off: they are extra model calls that aren't the agent's
+  work.
+- **Cost.** Priced from the meter's tokens at list price
+  (`internal/pricing/anthropic.json`, `openai.json`, `deepseek.json`), not
+  from clai's estimate.
 
-## Quirks (clai v1.14.0)
+## clai fixes this needs (baalimago/clai#194)
 
-- The Anthropic vendor streams a tool call's input JSON as reply text, so
-  under `-json` the `reply` before a `tool_call` ends in the call's
-  arguments. Parse cuts them off. The conversation sent back to the model is
-  right.
-- Text the model writes before a tool call is left out of the conversation
-  history sent back on later steps: only the `tool_use` is kept.
-- A clai with `ANTHROPIC_BASE_URL`/`OPENAI_BASE_URL` (or a `url` override
-  flag) would make the wrapper a plain command.
-- Not supported yet: DeepSeek through clai. Its key is optional, so the
-  keyless run that writes the model file would call the real API. The
-  Anthropic subscription token is also left out: it only works for Claude
-  Code.
+- The DeepSeek vendor ignored the model file's `url` and always called
+  api.deepseek.com, so it couldn't go through the meter. Fixed in the PR.
+  xai, mistral, gemini, openrouter, berget and inception have the same
+  pattern.
+- The Anthropic vendor streamed a tool call's input JSON as reply text, so
+  the `reply` before a `tool_call` ended in its arguments. Fixed in the PR;
+  Parse still cuts them off for released clai.
 
-`testdata/` is real `clai -json` output from the wrapper, against a
-scripted Anthropic Messages and OpenAI Responses server behind psts's meter.
+Still open in clai: text the model writes before a tool call is left out of
+the history sent back to it (only the `tool_use` is kept), and an
+`ANTHROPIC_BASE_URL`-style variable would turn the wrapper into a plain
+command.
+
+`testdata/` is real `clai -json` output from the wrapper (clai v1.14.0 with
+#194), against a scripted Anthropic Messages, OpenAI Responses and Chat
+Completions server behind psts's meter.

@@ -9,9 +9,11 @@ import (
 	"github.com/baalimago/product-story-testsuite/internal/harness"
 )
 
-// The testdata is real clai v1.14.0 -json output from Command's script,
-// against a scripted Anthropic Messages / OpenAI Responses server behind
-// psts's meter: a first turn, a resumed turn (-re), and an OpenAI turn.
+// The testdata is real clai -json output (v1.14.0 plus the vendor fixes in
+// baalimago/clai#194) from Command's script, against a scripted Anthropic
+// Messages / OpenAI Responses / Chat Completions server behind psts's
+// meter: a first turn, a resumed turn (-re), an OpenAI and a DeepSeek turn,
+// each a loop that ends with complete_task.
 func feed(t *testing.T, file string) []string {
 	t.Helper()
 	b, err := os.ReadFile("testdata/" + file)
@@ -33,13 +35,15 @@ func TestFeedAnthropic(t *testing.T) {
 		"cmd   cat main.go && go version",
 		"cat   /nope/missing.txt",
 		"↳ tool error",
+		`"All builds."`,
+		"complete_task",
 		`"Done: the server builds."`,
 		"done",
 	}
 	if got := feed(t, "anthropic.jsonl"); !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
-	want = []string{"session started · claude-sonnet-5-5", `"Done: the server builds."`, "done"}
+	want = []string{"session started · claude-sonnet-5-5", `"All builds."`, "complete_task", `"Done: the server builds."`, "done"}
 	if got := feed(t, "anthropic-resume.jsonl"); !reflect.DeepEqual(got, want) {
 		t.Errorf("resume: got  %q\nwant %q", got, want)
 	}
@@ -50,10 +54,26 @@ func TestFeedOpenAI(t *testing.T) {
 		"session started · gpt-5.5",
 		"cmd   go build ./... && echo ok",
 		"↳ tool error",
+		"complete_task",
 		`"Built and checked."`,
 		"done",
 	}
 	if got := feed(t, "openai.jsonl"); !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+func TestFeedDeepSeek(t *testing.T) {
+	want := []string{
+		"session started · deepseek-flash",
+		`"Checking the build."`,
+		"cmd   go vet ./...",
+		"↳ tool error",
+		"complete_task",
+		`"Vet is clean."`,
+		"done",
+	}
+	if got := feed(t, "deepseek.jsonl"); !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }
@@ -73,7 +93,8 @@ func TestResult(t *testing.T) {
 }
 
 // Lines clai printed when a run failed (an unreachable provider, a stream
-// with nothing in it).
+// with nothing in it, a loop that ran out of iterations), and a v1.14.0
+// Anthropic reply carrying tool arguments.
 func TestFailures(t *testing.T) {
 	for line, want := range map[string][]string{
 		`{"type":"progress","title":"retry","row":"deepseek-chat","state":"update","detail":"attempt 1/4 in 1s: connection failed: Forbidden"}`:                            {"retry: attempt 1/4 in 1s: connection failed: Forbidden"},
@@ -81,6 +102,9 @@ func TestFailures(t *testing.T) {
 		`{"type":"error","message":"unexpected provider response, status: 200, body: the provider returned no completion","causes":[]}`:                                    {"clai: unexpected provider response, status: 200, body: the provider returned no completion", "stopped with an error · done"},
 		`psts: clai wrote no anthropic model file in /psts-state/config, so it can't be pointed at the meter`:                                                              {"psts: clai wrote no anthropic model file in /psts-state/config, so it can't be pointed at the meter"},
 		`{"type":"chat","id":"01a2365a"}`: nil,
+		`{"type":"diagnostic","name":"clai.run_summary","subsystem":"clai","level":"info","message":"loop exhausted after 10/10 iterations in 0s","facts":{"end":"exhausted","iterations":10,"max_iterations":10}}`: {"stopped with an error · done"},
+		`{"type":"error","message":"loop reached the -max-iterations limit (10) without completing the goal","causes":[]}`:                                                                                          {"clai: loop reached the -max-iterations limit (10) without completing the goal", "stopped with an error · done"},
+		`{"type":"reply","text":"Writing the server.\nThen testing.{\"content\":\"package main\\n\",\"file_path\":\"main.go\"}"}`:                                                                                   {`"Writing the server. …"`},
 	} {
 		if got := harness.FeedLines(clai{}, line); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s:\ngot  %q\nwant %q", line, got, want)
@@ -149,5 +173,11 @@ func TestCommand(t *testing.T) {
 	}
 	if got := h.Command(harness.Turn{Prompt: "p", Auth: auth("openai")}); got[5] != "gpt-6-luna" {
 		t.Fatalf("openai default model: %q", got[5])
+	}
+	if got := h.Command(harness.Turn{Prompt: "p", Auth: auth("deepseek")}); !reflect.DeepEqual(got[5:9], []string{"deepseek-flash", "deepseek", "DEEPSEEK_API_KEY", `https://api\.deepseek\.com`}) {
+		t.Fatalf("deepseek: %q", got[5:9])
+	}
+	if _, err := build.ReadFile("profile.json"); err != nil {
+		t.Fatalf("profile.json is not in the build context: %v", err)
 	}
 }

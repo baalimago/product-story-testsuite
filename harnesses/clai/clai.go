@@ -12,7 +12,7 @@ import (
 	"github.com/baalimago/product-story-testsuite/internal/harness"
 )
 
-//go:embed Dockerfile
+//go:embed Dockerfile profile.json
 var build embed.FS
 
 func init() { harness.Register(clai{}) }
@@ -31,6 +31,7 @@ const baseURLEnv = "PSTS_CLAI_BASE_URL"
 var vendor = map[string]struct{ prefix, model string }{
 	"anthropic": {prefix: "anthropic", model: "claude-sonnet-5-5"}, // anthropic.Default
 	"openai":    {prefix: "openai", model: "gpt-6-luna"},           // openai.GptDefault
+	"deepseek":  {prefix: "deepseek", model: "deepseek-flash"},     // deepseek.Default
 }
 
 func (clai) Spec() harness.Spec {
@@ -41,6 +42,7 @@ func (clai) Spec() harness.Spec {
 		Auth: []harness.Auth{
 			{Name: "anthropic", Env: "ANTHROPIC_API_KEY", Header: "x-api-key", Upstream: "https://api.anthropic.com", BaseURLEnv: baseURLEnv},
 			{Name: "openai", Env: "OPENAI_API_KEY", Header: "Authorization", Upstream: "https://api.openai.com", BaseURLEnv: baseURLEnv},
+			{Name: "deepseek", Env: "DEEPSEEK_API_KEY", Header: "Authorization", Upstream: "https://api.deepseek.com", BaseURLEnv: baseURLEnv},
 		},
 		StateDir: "/psts-state",
 		Env: map[string]string{
@@ -57,9 +59,10 @@ func (clai) Spec() harness.Spec {
 // script points clai at the meter, then runs the turn. clai keeps each
 // model's URL in <config>/<vendor>_<family>_<model>.json, written with
 // defaults the first time the model is used. So the wrapper deletes the
-// provider's model files, lets clai write fresh ones in a run without the
-// API key (it stops before any request), and swaps the provider's host for
-// the meter in them. Fresh files every turn, since the meter's URL changes
+// provider's model files, lets clai write fresh ones in a run that can't
+// reach anything (no API key, a proxy that isn't there; DeepSeek's key is
+// optional, so that run is stopped as soon as the file is written), and
+// swaps the provider's host for the meter in them. Fresh files every turn, since the meter's URL changes
 // between turns. It then prints the model the files name, as a record of
 // its own, because clai's stream doesn't say.
 //
@@ -68,7 +71,16 @@ func (clai) Spec() harness.Spec {
 const script = `d="$CLAI_CONFIG_DIR"
 mkdir -p "$d"
 rm -f "$d/$3"_*.json
-env -u "$4" clai -json query -cm="$2" -ephemeral -summarize=false psts </dev/null >/dev/null 2>&1 || true
+HTTPS_PROXY=http://127.0.0.1:9 HTTP_PROXY=http://127.0.0.1:9 https_proxy= http_proxy= NO_PROXY= no_proxy= \
+  env -u "$4" clai -json query -cm="$2" -ephemeral -summarize=false psts </dev/null >/dev/null 2>&1 &
+p=$!
+i=0
+while [ $i -lt 100 ] && kill -0 $p 2>/dev/null && ! ls "$d/$3"_*.json >/dev/null 2>&1; do
+  sleep 0.1
+  i=$((i+1))
+done
+kill $p 2>/dev/null || true
+wait $p 2>/dev/null || true
 m=""
 for f in "$d/$3"_*.json; do
   if [ ! -e "$f" ]; then
@@ -81,12 +93,17 @@ done
 printf '{"type":"psts_start","model":"%s"}\n' "$m"
 re=""
 [ -z "$6" ] || re="-re"
-exec clai -json query -t='*' -summarize=false -qs -cm="$2" $re -- "$1" </dev/null`
+exec clai -json query -l -ro -prp=/opt/psts/clai-profile.json -t='*' -summarize=false -cm="$2" $re -- "$1" </dev/null`
 
-// Command runs one query with every tool clai has (-t='*'). -re replies to
-// the previous query, which continues its conversation. Conversation titles
-// (-summarize) are off: they are extra model calls that aren't the agent's
-// work. -qs prints the run summary, which ends the turn in the stream.
+// Command runs one query in loop mode (-l): clai iterates, each iteration a
+// fresh session handed the last one's summary, until the model calls
+// complete_task or -max-iterations (clai's default, 10) runs out. The
+// system prompt is psts's profile.json (-prp), with every tool clai has
+// (-t='*'). -ro keeps stdout for the replies, one record per step instead of
+// a stream of deltas. -re replies to the previous query, which continues its
+// conversation. Conversation titles (-summarize) are off: they are extra
+// model calls that aren't the agent's work. The run summary a loop always
+// prints ends the turn in the stream.
 func (clai) Command(t harness.Turn) []string {
 	v, ok := vendor[t.Auth.Name]
 	if !ok {
@@ -121,13 +138,14 @@ type record struct {
 	Title   string          `json:"title"`
 	Detail  string          `json:"detail"`
 	Facts   struct {
-		Outcome string `json:"outcome"`
+		Outcome string `json:"outcome"` // a plain query: done, stopped
+		End     string `json:"end"`     // a loop: achieved, blocked, exhausted, stopped
 	} `json:"facts"`
 }
 
 // Parse reads clai's -json records. Replies are shown whole (reply), not as
 // deltas; a tool call is its tool_call record and a failed one its
-// tool_result with ok false; the run summary (-qs) ends the turn.
+// tool_result with ok false; the run summary ends the turn.
 func (clai) Parse(line string) []harness.Event {
 	line = strings.TrimSpace(line)
 	if !strings.HasPrefix(line, "{") {
@@ -154,7 +172,7 @@ func (clai) Parse(line string) []harness.Event {
 		if r.Name == "clai.run_summary" {
 			// Cost is left to psts: clai's estimate has no price for
 			// every model, the meter's tokens do.
-			return []harness.Event{{Kind: harness.Done, Failed: r.Facts.Outcome != "done"}}
+			return []harness.Event{{Kind: harness.Done, Failed: r.Facts.Outcome != "done" && r.Facts.End != "achieved"}}
 		}
 		if r.Level == "warn" || r.Level == "error" {
 			return harness.Plain(r.Message)

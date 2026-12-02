@@ -104,7 +104,7 @@ Test `Parse` against output captured from a real run of the harness.
 | `gemini` | done: Gemini API key; priced at list price |
 | `pi` | done: Anthropic, OpenAI or DeepSeek API key; priced at list price |
 | `deepseek` | done: DeepSeek API key; DeepSeek Harness (dsh), priced at list price |
-| `clai` | done: Anthropic or OpenAI API key; priced at list price |
+| `clai` | done: Anthropic, OpenAI or DeepSeek API key, psts system prompt, loop mode; priced at list price |
 | `kimi` | done: Moonshot API key; Kimi Code CLI, priced at list price |
 | `qwen-code` | done: Alibaba Model Studio (DashScope) API key; priced at list price |
 | `opencode` | done: Anthropic or OpenAI API key; priced at list price |

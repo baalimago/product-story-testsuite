@@ -1,5 +1,8 @@
 {"type":"psts_start","model":"claude-sonnet-5-5"}
-{"type":"reply_delta","text":"Done: the server builds."}
+{"type":"reply_delta","text":"All builds."}
+{"type":"reply","text":"All builds."}
+{"type":"tool_call","name":"complete_task","inputs":{"status":"achieved","summary":"Server written and builds."}}
+{"type":"tool_result","name":"complete_task","ok":true,"output":"recorded"}
 {"type":"reply","text":"Done: the server builds."}
-{"type":"chat","id":"01a2365d-6d33-718f-aa9b-f9977eceb1de"}
-{"type":"diagnostic","name":"clai.run_summary","subsystem":"clai","level":"info","message":"query done in 0s","facts":{"outcome":"done","chat_id":"01a2365d-6d33-718f-aa9b-f9977eceb1de","duration_ms":4,"tokens_in":150,"tokens_cached":50,"tokens_out":40,"tool_calls":0,"tool_failures":0,"tools":{}}}
+{"type":"chat","id":"01a23673-c4cd-77a3-8a80-c0b185ef34af"}
+{"type":"diagnostic","name":"clai.run_summary","subsystem":"clai","level":"info","message":"loop achieved after 1/10 iterations in 0s","facts":{"end":"achieved","iterations":1,"max_iterations":10,"duration_ms":9,"tokens_in":300,"tokens_cached":100,"tokens_out":80,"tool_calls":1,"tool_failures":0,"tools":{"complete_task":1}}}
