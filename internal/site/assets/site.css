@@ -31,7 +31,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-u
 a{color:var(--link);text-underline-offset:2px}
 code,.v,.bv{font-family:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
 h1,h2,.brand,.stations b{font-family:"Space Grotesk",Inter,system-ui,sans-serif;letter-spacing:-.02em}
-h1{font-size:clamp(32px,4.4vw,50px);line-height:1.05;font-weight:600;margin:0 0 .3em;max-width:20ch}
+h1{font-size:clamp(24px,2.9vw,36px);line-height:1.15;font-weight:600;margin:0 0 .25em;text-wrap:balance}
 h2{font-size:20px;line-height:1.2;font-weight:600;margin:0}
 p{margin:0}
 .wrap{max-width:1240px;margin:0 auto}
@@ -52,7 +52,7 @@ nav a{color:#fff;text-decoration:none;font-size:15px;padding:6px 10px;border-rad
 nav a:hover{opacity:1;background:rgba(255,255,255,.14)}
 
 /* hero: method */
-.lede{font-size:18px;color:var(--muted);max-width:60ch;margin-bottom:28px}
+.lede{font-size:17px;color:var(--muted);max-width:70ch;margin-bottom:24px}
 figure{margin:0}
 figcaption{font-size:14px;color:var(--muted);margin-bottom:10px}
 .track-fig{margin-bottom:28px}
