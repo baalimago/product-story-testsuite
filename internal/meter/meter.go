@@ -5,7 +5,7 @@
 //
 // Counting is provider-agnostic: any JSON object named "usage" in a response
 // body or SSE event is read, which covers Anthropic's Messages API and
-// OpenAI's Chat Completions and Responses APIs.
+// OpenAI's Chat Completions and Responses APIs, and Gemini's usageMetadata.
 package meter
 
 import (
@@ -233,11 +233,22 @@ func (c *usageCounter) observe(data []byte) Tokens {
 		} else if _, resp := u["input_tokens_details"]; resp {
 			input -= nested(u, "input_tokens_details", "cached_tokens")
 		}
+		if _, gemini := u["promptTokenCount"]; gemini {
+			// Gemini's prompt count includes cached tokens; thinking is billed as output.
+			cacheRead = num(u, "cachedContentTokenCount")
+			input = num(u, "promptTokenCount") - cacheRead
+		}
 		t := Tokens{
 			Input:      input,
-			Output:     num(u, "output_tokens") + num(u, "completion_tokens"),
+			Output:     num(u, "output_tokens") + num(u, "completion_tokens") + num(u, "candidatesTokenCount") + num(u, "thoughtsTokenCount"),
 			CacheWrite: num(u, "cache_creation_input_tokens"),
 			CacheRead:  cacheRead,
+		}
+		if _, gemini := u["promptTokenCount"]; gemini {
+			// Every Gemini chunk carries the whole count so far, and the
+			// cached share can show up only in a later one: take it as is.
+			next = t
+			return
 		}
 		next.Input = max(next.Input, t.Input)
 		next.Output = max(next.Output, t.Output)
@@ -256,7 +267,7 @@ func walkUsage(v any, fn func(map[string]any)) {
 	switch x := v.(type) {
 	case map[string]any:
 		for k, child := range x {
-			if u, ok := child.(map[string]any); ok && k == "usage" {
+			if u, ok := child.(map[string]any); ok && (k == "usage" || k == "usageMetadata") {
 				fn(u)
 				continue
 			}
@@ -299,8 +310,10 @@ func findModel(v any, depth int) string {
 	if !ok || depth > 2 {
 		return ""
 	}
-	if s, ok := x["model"].(string); ok && s != "" {
-		return s
+	for _, k := range []string{"model", "modelVersion"} {
+		if s, ok := x[k].(string); ok && s != "" {
+			return s
+		}
 	}
 	for _, k := range []string{"message", "response"} {
 		if s := findModel(x[k], depth+1); s != "" {

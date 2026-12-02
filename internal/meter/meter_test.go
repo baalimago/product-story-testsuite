@@ -25,6 +25,12 @@ data: {"type":"message_stop"}
 
 `
 
+const geminiSSE = `data: {"candidates":[{"content":{"parts":[{"text":"hi"}]}}],"usageMetadata":{"promptTokenCount":100,"totalTokenCount":100},"modelVersion":"gemini-x-001"}
+
+data: {"candidates":[{"content":{"parts":[{"text":"!"}]}}],"usageMetadata":{"promptTokenCount":100,"cachedContentTokenCount":60,"candidatesTokenCount":8,"thoughtsTokenCount":4,"totalTokenCount":112},"modelVersion":"gemini-x-001"}
+
+`
+
 const responsesSSE = `event: response.created
 data: {"type":"response.created","response":{"model":"gpt-r","usage":null}}
 
@@ -43,6 +49,9 @@ func upstream(t *testing.T, gotKey *atomic.Value) *httptest.Server {
 		case "/v1/responses":
 			w.Header().Set("Content-Type", "text/event-stream")
 			fmt.Fprint(w, responsesSSE)
+		case "/v1beta/models/gemini-x:streamGenerateContent":
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, geminiSSE)
 		case "/v1/chat/completions":
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"model":"gpt-x","choices":[],"usage":{"prompt_tokens":50,"completion_tokens":7,"prompt_tokens_details":{"cached_tokens":20}}}`)
@@ -137,12 +146,14 @@ func TestTokensByModel(t *testing.T) {
 	call(t, m.URL(), "/v1/messages", "dummy")
 	call(t, m.URL(), "/v1/chat/completions", "dummy")
 	call(t, m.URL(), "/v1/responses", "dummy")
-	waitCalls(m, 3)
+	call(t, m.URL(), "/v1beta/models/gemini-x:streamGenerateContent", "dummy")
+	waitCalls(m, 4)
 	got := m.ByModel()
 	want := map[string]Tokens{
-		"claude-x": {Input: 10, Output: 42, CacheWrite: 100, CacheRead: 1000},
-		"gpt-x":    {Input: 30, Output: 7, CacheRead: 20},
-		"gpt-r":    {Input: 20, Output: 5, CacheRead: 10},
+		"claude-x":     {Input: 10, Output: 42, CacheWrite: 100, CacheRead: 1000},
+		"gpt-x":        {Input: 30, Output: 7, CacheRead: 20},
+		"gpt-r":        {Input: 20, Output: 5, CacheRead: 10},
+		"gemini-x-001": {Input: 40, Output: 12, CacheRead: 60},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %+v", got)
