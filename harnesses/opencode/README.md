@@ -41,11 +41,12 @@ psts grade go opencode -auth openai -model gpt-5.5          # both keys set
 - **ripgrep.** The image gets `ripgrep` from apt when the language image
   lacks it; OpenCode's grep and glob tools would otherwise download it at
   first use. The agent can also run `rg` from its shell.
-- **Known issue: a refused call loops.** When the provider (or the meter,
-  once `-max-tokens` is spent) answers 401 or 429, OpenCode 1.19.6 ends the
-  step with reason `unknown` and starts the next one at once, without end,
-  printing only empty steps. The turn then lasts until the agent timeout.
-  Parse shows nothing for those steps.
+- **Known issue: a refused call loops.** When the provider answers 401 or
+  429 (a bad key, a rate limit), OpenCode 1.19.6 ends the step with reason
+  `unknown` and starts the next one at once, without end, printing only
+  empty steps. The turn then lasts until `-agent-timeout` (default 1h).
+  Parse shows nothing for those steps. A spent `-max-tokens` is not affected:
+  psts cancels the run and stops the container as soon as the meter sees it.
 
 `testdata/` is real `opencode run --format json` output (1.19.6), from the
 argv `Command` builds, against scripted Anthropic Messages and OpenAI
