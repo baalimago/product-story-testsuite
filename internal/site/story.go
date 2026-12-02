@@ -38,11 +38,16 @@ func LoadStory(dir string) ([]Release, error) {
 	var out []Release
 	prev := ""
 	for _, v := range versions {
-		intro, err := changelogIntro(filepath.Join(dir, v, "CHANGES.md"))
+		path := filepath.Join(dir, v, "CHANGES.md")
+		intro, err := changelogIntro(path)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Release{Version: v, Kind: kindOf(v, prev), Intro: intro, NewScenarios: bench.Starts(v)})
+		sections, err := changelogSections(path)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, Release{Version: v, Kind: kindOf(v, prev), Intro: intro, Changes: sections, NewScenarios: bench.Starts(v)})
 		prev = v
 	}
 	return out, nil
@@ -83,9 +88,55 @@ func changelogIntro(path string) (string, error) {
 	return strings.Join(para, " "), sc.Err()
 }
 
-var codeSpan = regexp.MustCompile("`([^`]+)`")
+// Section is one "## Heading" of a changelog with its bullets.
+type Section struct {
+	Title string   `json:"title"`
+	Items []string `json:"items"`
+}
 
-// inline renders a changelog sentence: escaped, with `code` spans kept.
+// changelogSections reads every "## " section's bullets, continuation
+// lines joined. Paragraphs outside bullets are left out.
+func changelogSections(path string) ([]Section, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []Section
+	inItem := false
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		raw := sc.Text()
+		line := strings.TrimSpace(raw)
+		switch {
+		case strings.HasPrefix(line, "## "):
+			out = append(out, Section{Title: strings.TrimPrefix(line, "## ")})
+			inItem = false
+		case len(out) == 0:
+		case strings.HasPrefix(line, "- "):
+			s := &out[len(out)-1]
+			s.Items = append(s.Items, strings.TrimPrefix(line, "- "))
+			inItem = true
+		case line == "":
+			inItem = false
+		case inItem && strings.HasPrefix(raw, " "):
+			s := &out[len(out)-1]
+			s.Items[len(s.Items)-1] += " " + line
+		default:
+			inItem = false
+		}
+	}
+	return out, sc.Err()
+}
+
+var (
+	codeSpan = regexp.MustCompile("`([^`]+)`")
+	boldSpan = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+)
+
+// inline renders a changelog sentence: escaped, with `code` and **bold**
+// kept.
 func inline(s string) template.HTML {
-	return template.HTML(codeSpan.ReplaceAllString(html.EscapeString(s), "<code>$1</code>"))
+	h := codeSpan.ReplaceAllString(html.EscapeString(s), "<code>$1</code>")
+	return template.HTML(boldSpan.ReplaceAllString(h, "<b>$1</b>"))
 }

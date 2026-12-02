@@ -288,4 +288,15 @@ render();
 let pending = 0;
 const ro = new ResizeObserver(() => { cancelAnimationFrame(pending); pending = requestAnimationFrame(() => { const rs = view(), es = entriesOf(rs), t = tracks.find(t => t.key === S.track); drawScatter(rs, es, t ? t.versions.length : 0); drawLines(es); }); });
 ro.observe($('scatter')); ro.observe($('lines'));
+// Release cards are fixed so the track's sideways scroll never clips them.
+for (const li of document.querySelectorAll('.track li')) {
+  const pop = li.querySelector('.pop'); if (!pop) continue;
+  const place = () => {
+    const r = li.getBoundingClientRect(), w = Math.min(420, innerWidth * 0.86);
+    const left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8));
+    Object.assign(pop.style, { position: 'fixed', left: left + 'px', right: 'auto', top: (r.bottom + 6) + 'px', transform: 'none', maxHeight: Math.max(160, innerHeight - r.bottom - 20) + 'px' });
+  };
+  li.addEventListener('mouseenter', place); li.addEventListener('focusin', place);
+}
+addEventListener('scroll', () => { const a = document.activeElement; if (a && a.closest && a.closest('.track')) a.blur(); }, { passive: true });
 }

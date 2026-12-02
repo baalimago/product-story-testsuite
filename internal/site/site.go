@@ -32,10 +32,11 @@ type Site struct {
 
 // Release is one spec version of the story.
 type Release struct {
-	Version      string   `json:"version"`
-	Kind         string   `json:"kind"` // "major", "minor" or "patch"
-	Intro        string   `json:"intro"`
-	NewScenarios []string `json:"scenarios,omitempty"`
+	Version      string    `json:"version"`
+	Kind         string    `json:"kind"` // "major", "minor" or "patch"
+	Intro        string    `json:"intro"`
+	Changes      []Section `json:"changes,omitempty"`
+	NewScenarios []string  `json:"scenarios,omitempty"`
 }
 
 // Setup is how a run was set up.

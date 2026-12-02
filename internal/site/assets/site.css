@@ -65,7 +65,7 @@ figcaption{font-size:14px;color:var(--muted);margin-bottom:10px}
 .track .v{font-size:12px;color:var(--muted);white-space:nowrap}
 .track .major .v{font-size:14px;color:var(--ink);font-weight:500}
 .track .ld{position:absolute;top:-20px;font-size:13px;color:var(--warn)}
-.track .pop{display:none;position:absolute;top:calc(100% + 6px);left:50%;transform:translateX(-50%);width:min(300px,70vw);background:var(--bg);border:1px solid var(--rule);border-radius:6px;padding:8px 10px;font-size:14px;line-height:1.45;box-shadow:0 4px 16px rgba(0,0,0,.12);z-index:5;color:var(--ink)}
+.track .pop{display:none;position:absolute;top:calc(100% + 6px);left:50%;transform:translateX(-50%);width:min(420px,86vw);max-height:min(62vh,520px);overflow-y:auto;text-align:left;background:var(--bg);border:1px solid var(--rule);border-radius:6px;padding:8px 10px;font-size:14px;line-height:1.45;box-shadow:0 4px 16px rgba(0,0,0,.12);z-index:5;color:var(--ink)}
 .track li:first-child .pop{left:0;transform:none}
 .track li:last-child .pop{left:auto;right:0;transform:none}
 .track li:hover .pop,.track li:focus .pop{display:block}
@@ -164,3 +164,10 @@ table.data{width:100%;border-collapse:collapse;font-size:14px;margin-top:12px}
 .foot{font-size:14px;color:var(--muted);padding-bottom:calc(32px + env(safe-area-inset-bottom,0px))}
 @media(max-width:600px){.board{grid-template-columns:110px repeat(var(--n),minmax(34px,1fr));min-width:660px}.stations{grid-template-columns:repeat(2,minmax(0,1fr))}.stations li::after{display:none}.stations .next{grid-column:span 2}.filters{position:static}.filters label{flex:1 1 40%}.filters select{width:100%}.filters output{width:100%;margin:0;padding:0}.rk .who small{display:none}}
 .track .pop em{display:block;font-style:normal;color:var(--muted);margin-top:4px}
+.track .pv{display:block;font-family:"JetBrains Mono",monospace;font-weight:500;font-size:15px}
+.track .pv small{font-family:Inter,sans-serif;font-weight:400;color:var(--muted);margin-left:6px}
+.track .pi{display:block;font-style:italic;margin:4px 0 6px}
+.track .ph{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-top:8px}
+.track .pop ul{margin:2px 0 0;padding-left:16px}
+.track .pop li{margin:3px 0;display:list-item}
+.track li:hover,.track li:focus{z-index:6}
