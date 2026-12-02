@@ -107,7 +107,7 @@ Test `Parse` against output captured from a real run of the harness.
 | `clai` | done: Anthropic or OpenAI API key; priced at list price |
 | `kimi` | done: Moonshot API key; Kimi Code CLI, priced at list price |
 | `qwen-code` | done: Alibaba Model Studio (DashScope) API key; priced at list price |
-| `opencode` | folder reserved, not implemented yet |
+| `opencode` | done: Anthropic or OpenAI API key; priced at list price |
 
 ## Claude Code: API key or subscription
 
