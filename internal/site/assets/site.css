@@ -166,8 +166,17 @@ table.data{width:100%;border-collapse:collapse;font-size:14px;margin-top:12px}
 .track .pop em{display:block;font-style:normal;color:var(--muted);margin-top:4px}
 .track .pv{display:block;font-family:"JetBrains Mono",monospace;font-weight:500;font-size:15px}
 .track .pv small{font-family:Inter,sans-serif;font-weight:400;color:var(--muted);margin-left:6px}
-.track .pi{display:block;font-style:italic;margin:4px 0 6px}
+.track .pw{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-top:8px}
+.track .pi{display:block;font-size:15.5px;line-height:1.4;margin:2px 0 6px;padding-left:10px;border-left:3px solid var(--strip)}
+.track .pi::before{content:"“"}.track .pi::after{content:"”"}
 .track .ph{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-top:8px}
 .track .pop ul{margin:2px 0 0;padding-left:16px}
 .track .pop li{margin:3px 0;display:list-item}
 .track li:hover,.track li:focus{z-index:6}
+.tkey{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:6px 18px;font-size:13px;color:var(--muted)}
+.tkey li{display:flex;align-items:center;gap:6px}
+.tkey .k{display:inline-block;border-radius:50%;box-sizing:border-box}
+.tkey .k.major{width:14px;height:14px;background:var(--strip)}
+.tkey .k.minor{width:10px;height:10px;border:2.5px solid var(--ink)}
+.tkey .k.patch{width:8px;height:8px;border:2px solid var(--ink)}
+.tkey .ld{color:var(--warn)}

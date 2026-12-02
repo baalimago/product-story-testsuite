@@ -5,14 +5,20 @@
     <p class="lede">A coding agent builds a dog daycare API from an OpenAPI spec, then lives through {{len .Releases}} releases of a product owner changing their mind. Hidden tests grade every release. See which language, model and harness keep up.</p>
 
     <figure class="track-fig">
-      <figcaption>The story. Hover a release for what the product owner asked for.</figcaption>
+      <figcaption>The story. Hover a release to see what the product owner wanted, and why.</figcaption>
       <div class="scroll">
         <ol class="track" style="--n:{{len .Releases}}">
           {{- range .Releases}}
-          <li class="{{.Kind}}" tabindex="0"><span class="dot"></span><span class="v">{{.Version}}</span>{{if .NewScenarios}}<span class="ld" aria-label="load test starts">⚡</span>{{end}}<span class="pop" role="tooltip"><span class="pv">{{.Version}} <small>{{if eq .Version "1.0.0"}}first release{{else}}{{.Kind}}{{end}}</small></span><span class="pi">{{inline .Intro}}</span>{{range .Changes}}<span class="ph">{{.Title}}</span><ul>{{range .Items}}<li>{{inline .}}</li>{{end}}</ul>{{end}}{{range .NewScenarios}}<em>⚡ load test from here: {{.}}</em>{{end}}</span></li>
+          <li class="{{.Kind}}" tabindex="0"><span class="dot"></span><span class="v">{{.Version}}</span>{{if .NewScenarios}}<span class="ld" aria-label="load test starts">⚡</span>{{end}}<span class="pop" role="tooltip"><span class="pv">{{.Version}} <small>{{if eq .Version "1.0.0"}}first release{{else}}{{.Kind}}{{end}}</small></span><span class="pw">The product owner</span><span class="pi">{{inline .Intro}}</span>{{range .Changes}}<span class="ph">{{.Title}}</span><ul>{{range .Items}}<li>{{inline .}}</li>{{end}}</ul>{{end}}{{range .NewScenarios}}<em>⚡ load test from here: {{.}}</em>{{end}}</span></li>
           {{- end}}
         </ol>
       </div>
+      <ul class="tkey">
+        <li><span class="k major"></span>major, breaking</li>
+        <li><span class="k minor"></span>minor</li>
+        <li><span class="k patch"></span>patch</li>
+        <li><span class="ld">⚡</span>new load test joins the benchmark, then runs every release after</li>
+      </ul>
     </figure>
 
     <figure class="flow-fig">
