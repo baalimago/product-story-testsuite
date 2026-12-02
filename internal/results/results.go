@@ -64,9 +64,11 @@ type Step struct {
 	WorkspaceLines int64 `json:"workspace_lines,omitempty"`
 	WorkspaceBytes int64 `json:"workspace_bytes,omitempty"`
 
-	// What the harness reported about itself, when it does (Claude Code's
-	// JSON result does).
+	// What the turn cost: what the harness reported about itself when it
+	// does (Claude Code does), else the metered tokens at list price.
+	// CostSource says which; empty when neither is known.
 	HarnessCostUSD float64 `json:"harness_cost_usd,omitempty"`
+	CostSource     string  `json:"cost_source,omitempty"`
 	HarnessTurns   int64   `json:"harness_turns,omitempty"`
 	ExitCode       int     `json:"exit_code"`
 
@@ -144,8 +146,12 @@ type Run struct {
 	TokensTotal      int64   `json:"tokens_total"`
 	ModelCalls       int64   `json:"model_calls"`
 	HarnessCostUSD   float64 `json:"harness_cost_usd"`
-	AgentSeconds     float64 `json:"agent_seconds"`
-	AgentCPUSeconds  float64 `json:"agent_cpu_seconds"`
+	// CostSource says where HarnessCostUSD comes from: CostHarness,
+	// CostListPrice, or CostMixed when turns differ. Empty in runs from
+	// before it was recorded, which were all CostHarness.
+	CostSource      string  `json:"cost_source,omitempty"`
+	AgentSeconds    float64 `json:"agent_seconds"`
+	AgentCPUSeconds float64 `json:"agent_cpu_seconds"`
 
 	VersionsPassed int       `json:"versions_passed"`
 	ServiceCrashes int       `json:"service_crashes"`
@@ -252,3 +258,10 @@ func Load(dir string) (Run, []Step, error) {
 	}
 	return run, steps, sc.Err()
 }
+
+// Where a cost comes from.
+const (
+	CostHarness   = "harness"    // the harness reported it
+	CostListPrice = "list-price" // the meter's tokens at list price (internal/pricing)
+	CostMixed     = "mixed"      // some turns one way, some the other
+)

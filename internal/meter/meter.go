@@ -61,6 +61,7 @@ type Meter struct {
 	ln       net.Listener
 	mu       sync.Mutex
 	total    Tokens
+	byModel  map[string]Tokens
 	calls    int64
 	limitHit bool
 	logMu    sync.Mutex
@@ -76,7 +77,7 @@ func Start(addr string, cfg Config) (*Meter, error) {
 	if err != nil {
 		return nil, fmt.Errorf("meter: listen on %s: %w", addr, err)
 	}
-	m := &Meter{cfg: cfg, ln: ln}
+	m := &Meter{cfg: cfg, ln: ln, byModel: map[string]Tokens{}}
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(up)
@@ -99,7 +100,7 @@ func Start(addr string, cfg Config) (*Meter, error) {
 		// An unreachable provider is the agent's problem to report; keep it
 		// off the terminal, where it would break the status line.
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			m.finish(r.URL.Path, http.StatusBadGateway, Tokens{}, 0)
+			m.finish(r.URL.Path, http.StatusBadGateway, "", Tokens{}, 0)
 			http.Error(w, "psts meter: provider unreachable: "+err.Error(), http.StatusBadGateway)
 		},
 	}
@@ -151,16 +152,21 @@ func (m *Meter) record(delta Tokens) {
 	}
 }
 
-func (m *Meter) finish(path string, status int, t Tokens, took time.Duration) {
+func (m *Meter) finish(path string, status int, model string, t Tokens, took time.Duration) {
 	m.mu.Lock()
 	m.calls++
+	if t.Total() > 0 {
+		bm := m.byModel[model]
+		bm.add(t)
+		m.byModel[model] = bm
+	}
 	m.mu.Unlock()
 	if m.cfg.Log == nil {
 		return
 	}
 	line, _ := json.Marshal(map[string]any{
 		"at": time.Now().UTC().Format(time.RFC3339Nano), "path": path, "status": status,
-		"tokens": t, "ms": took.Milliseconds(),
+		"model": model, "tokens": t, "ms": took.Milliseconds(),
 	})
 	m.logMu.Lock()
 	defer m.logMu.Unlock()
@@ -197,7 +203,7 @@ func (m *Meter) counting(resp *http.Response) io.ReadCloser {
 		}
 		body.Close()
 		pw.Close()
-		m.finish(path, status, counter.seen, time.Since(start))
+		m.finish(path, status, counter.model, counter.seen, time.Since(start))
 	}()
 	return pr
 }
@@ -205,12 +211,18 @@ func (m *Meter) counting(resp *http.Response) io.ReadCloser {
 // usageCounter turns the usage objects of one response into deltas. Within
 // a response, providers repeat or grow counts (Anthropic's message_start then
 // message_delta), so each field is the maximum seen, and only growth counts.
-type usageCounter struct{ seen Tokens }
+type usageCounter struct {
+	seen  Tokens
+	model string // the model that answered, from the first "model" seen
+}
 
 func (c *usageCounter) observe(data []byte) Tokens {
 	var v any
 	if json.Unmarshal(data, &v) != nil {
 		return Tokens{}
+	}
+	if c.model == "" {
+		c.model = findModel(v, 0)
 	}
 	next := c.seen
 	walkUsage(v, func(u map[string]any) {
@@ -265,4 +277,35 @@ func num(m map[string]any, key string) int64 {
 func nested(m map[string]any, obj, key string) int64 {
 	inner, _ := m[obj].(map[string]any)
 	return num(inner, key)
+}
+
+// ByModel returns the tokens counted so far per model that answered, as
+// the responses name it ("" when a response named none).
+func (m *Meter) ByModel() map[string]Tokens {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string]Tokens, len(m.byModel))
+	for k, v := range m.byModel {
+		out[k] = v
+	}
+	return out
+}
+
+// findModel finds the "model" a response names: at the top of the body
+// (OpenAI chat), or one level down (Anthropic's message_start.message,
+// the Responses API's response).
+func findModel(v any, depth int) string {
+	x, ok := v.(map[string]any)
+	if !ok || depth > 2 {
+		return ""
+	}
+	if s, ok := x["model"].(string); ok && s != "" {
+		return s
+	}
+	for _, k := range []string{"message", "response"} {
+		if s := findModel(x[k], depth+1); s != "" {
+			return s
+		}
+	}
+	return ""
 }

@@ -15,16 +15,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/baalimago/product-story-testsuite/internal/analysis"
 	"github.com/baalimago/product-story-testsuite/internal/app"
 	"github.com/baalimago/product-story-testsuite/internal/bench"
 	"github.com/baalimago/product-story-testsuite/internal/harness"
 	"github.com/baalimago/product-story-testsuite/internal/meter"
+	"github.com/baalimago/product-story-testsuite/internal/pricing"
 	"github.com/baalimago/product-story-testsuite/internal/results"
 	"github.com/baalimago/product-story-testsuite/internal/sandbox"
 	"github.com/baalimago/product-story-testsuite/internal/status"
@@ -33,7 +34,7 @@ import (
 
 // Root is where the suite's inputs live.
 type Root struct {
-	Specs, Languages, Harnesses, Prompts string
+	Specs, Languages, Prompts string
 }
 
 // RootAt is the standard layout under dir.
@@ -41,7 +42,6 @@ func RootAt(dir string) Root {
 	return Root{
 		Specs:     filepath.Join(dir, "specs"),
 		Languages: filepath.Join(dir, "languages"),
-		Harnesses: filepath.Join(dir, "harnesses"),
 		Prompts:   filepath.Join(dir, "prompts"),
 	}
 }
@@ -111,6 +111,7 @@ type runner struct {
 
 	lang       sandbox.Language
 	harness    harness.Harness
+	spec       harness.Spec // harness.Spec()
 	auth       harness.Auth
 	prompts    Prompts
 	langImage  string
@@ -119,9 +120,12 @@ type runner struct {
 
 	mu       sync.Mutex
 	current  *sandbox.Container
-	kind     string        // what current is: agent, build, service
-	agentCPU time.Duration // finished agent turns
-	cost     float64       // what the harness reported for finished turns
+	kind     string             // what current is: agent, build, service
+	agentCPU time.Duration      // finished agent turns
+	cost     float64            // what finished turns cost (cost_source says how it is known)
+	priced   bool               // some turn's cost is the metered tokens at list price
+	reported bool               // some turn's cost is what the harness reported
+	models   map[string]float64 // model -> cost over the run
 
 	story []suite.Version // the versions this run goes through
 
@@ -173,9 +177,10 @@ func (r *runner) load() error {
 	if r.lang, err = sandbox.LoadLanguage(r.root.Languages, r.cfg.Language); err != nil {
 		return err
 	}
-	if r.harness, err = harness.Load(r.root.Harnesses, r.cfg.Harness); err != nil {
+	if r.harness, err = harness.Get(r.cfg.Harness); err != nil {
 		return err
 	}
+	r.spec = r.harness.Spec()
 	if r.prompts, err = LoadPrompts(r.root.Prompts, r.cfg.Prompt); err != nil {
 		return err
 	}
@@ -183,7 +188,7 @@ func (r *runner) load() error {
 }
 
 func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) error {
-	auth, key, err := r.harness.PickAuth(r.cfg.Auth)
+	auth, key, err := harness.PickAuth(r.harness, r.cfg.Auth)
 	if err != nil {
 		return err
 	}
@@ -200,14 +205,14 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 		return err
 	}
 	images := r.setupItem.Begin("docker images", nil)
-	r.board.Feed("psts  building " + r.lang.Image + " and " + r.harness.Image(r.lang.Name))
+	r.board.Feed("psts  building " + r.lang.Image + " and " + harness.Image(r.harness, r.lang.Name))
 	if err := r.lang.BuildImage(ctx); err != nil {
 		return fail(images, err)
 	}
-	if err := r.harness.BuildImage(ctx, r.lang.Name, r.lang.Image); err != nil {
+	if err := harness.BuildImage(ctx, r.harness, r.lang.Name, r.lang.Image); err != nil {
 		return fail(images, err)
 	}
-	r.langImage, r.agentImage = r.lang.Image, r.harness.Image(r.lang.Name)
+	r.langImage, r.agentImage = r.lang.Image, harness.Image(r.harness, r.lang.Name)
 	if r.cfg.DB {
 		if err := sandbox.Pull(ctx, sandbox.PostgresImage); err != nil {
 			return fail(images, err)
@@ -218,7 +223,7 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 	}
 	r.rec = results.Run{
 		Schema: results.Schema, Run: filepath.Base(r.cfg.Out), PSTS: app.Version,
-		Language: r.lang.Name, LanguageName: r.langName, Harness: r.harness.Name,
+		Language: r.lang.Name, LanguageName: r.langName, Harness: r.spec.Name,
 		HarnessVersion: r.harnessVersion(ctx), Model: r.cfg.Model, Auth: r.auth.Name,
 		Prompts: r.prompts.Version, MaxTokens: r.cfg.MaxTokens, Rounds: r.cfg.Rounds,
 		AgentCPUs: r.cfg.Agent.CPUs, AgentMemory: r.cfg.Agent.Memory,
@@ -236,7 +241,7 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 	}
 	images.Done(true, r.langImage+", "+r.agentImage)
 	if r.rec.HarnessVersion != "" {
-		r.board.Feed("psts  " + r.harness.Name + " " + r.rec.HarnessVersion)
+		r.board.Feed("psts  " + r.spec.Name + " " + r.rec.HarnessVersion)
 	}
 
 	mp := r.setupItem.Begin("meter", nil)
@@ -249,7 +254,7 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 		return err
 	}
 	m, err := meter.Start(gw+":0", meter.Config{
-		Upstream: r.harness.Upstream, KeyHeader: auth.Header, Key: key,
+		Upstream: auth.Upstream, KeyHeader: auth.Header, Key: key,
 		MaxTokens: r.cfg.MaxTokens, Log: callLog,
 		OnLimit: func() { cancel(ErrBudget) },
 	})
@@ -317,10 +322,10 @@ func (r *runner) dropCaches() {
 }
 
 func (r *runner) harnessVersion(ctx context.Context) string {
-	if len(r.harness.VersionCommand) == 0 {
+	if len(r.spec.Version) == 0 {
 		return ""
 	}
-	args := append([]string{"run", "--rm", r.harness.Image(r.lang.Name)}, r.harness.VersionCommand...)
+	args := append([]string{"run", "--rm", harness.Image(r.harness, r.lang.Name)}, r.spec.Version...)
 	out, err := exec.CommandContext(ctx, "docker", args...).Output()
 	if err != nil {
 		return ""
@@ -356,7 +361,7 @@ func (r *runner) plan() ([]suite.Version, error) {
 	if model == "" {
 		model = "default model"
 	}
-	title := fmt.Sprintf("psts · %s × %s · %s", r.lang.Name, r.harness.Name, model)
+	title := fmt.Sprintf("psts · %s × %s · %s", r.lang.Name, r.spec.Name, model)
 	if r.cfg.Of > 1 {
 		title += fmt.Sprintf(" · run %d of %d", r.cfg.Repeat, r.cfg.Of)
 	}
@@ -480,15 +485,16 @@ func (r *runner) version(ctx context.Context, it *status.Item, v suite.Version, 
 func (r *runner) agent(ctx context.Context, it *status.Item, v suite.Version, round int, prompt string) error {
 	start := time.Now()
 	before, callsBefore := r.meter.Total()
+	byModelBefore := r.meter.ByModel()
 	phase := it.Begin(results.PhaseAgent, func() string {
 		t, calls := r.meter.Total()
 		return fmt.Sprintf("%s tok · %d calls", status.Count(sub(t, before).Total()), calls-callsBefore)
 	})
 	env := map[string]string{
-		r.harness.BaseURLEnv: r.meter.URL(),
-		r.auth.Env:           "psts-dummy-key",
+		r.auth.BaseURLEnv: r.meter.URL() + r.auth.BaseURLPath,
+		r.auth.Env:        "psts-dummy-key",
 	}
-	for k, val := range r.harness.Env {
+	for k, val := range r.spec.Env {
 		env[k] = val
 	}
 	// The harness's state lives in one folder for the whole run, so every
@@ -497,8 +503,8 @@ func (r *runner) agent(ctx context.Context, it *status.Item, v suite.Version, ro
 	for host, path := range r.host.Caches {
 		mounts[host] = path
 	}
-	if r.harness.StateDir != "" {
-		mounts[r.stateDir()] = r.harness.StateDir
+	if r.spec.StateDir != "" {
+		mounts[r.stateDir()] = r.spec.StateDir
 	}
 	// With a database the agent gets its own, restored from the last graded
 	// version's data, so its migrations meet real data. It never sees the
@@ -518,7 +524,7 @@ func (r *runner) agent(ctx context.Context, it *status.Item, v suite.Version, ro
 	}
 	c, err := sandbox.Run(ctx, sandbox.RunOpts{
 		Image: r.agentImage, Workspace: r.ws.dir, Mounts: mounts, Networks: networks,
-		Cmd: r.harness.Argv(prompt, r.cfg.Model, r.resume(v, round)),
+		Cmd: r.harness.Command(harness.Turn{Prompt: prompt, Model: r.cfg.Model, Resume: r.resume(v, round), Auth: r.auth}),
 		Env: env, CPUs: r.cfg.Agent.CPUs, Memory: r.cfg.Agent.Memory,
 	})
 	if err != nil {
@@ -527,7 +533,7 @@ func (r *runner) agent(ctx context.Context, it *status.Item, v suite.Version, ro
 	}
 	r.watch(c, "agent")
 	followed := c.Follow(func(line string) {
-		for _, s := range r.harness.FeedLines(line) {
+		for _, s := range harness.FeedLines(r.harness, line) {
 			r.board.Feed(s)
 		}
 	})
@@ -541,11 +547,19 @@ func (r *runner) agent(ctx context.Context, it *status.Item, v suite.Version, ro
 	case <-followed:
 	case <-time.After(2 * time.Second):
 	}
-	cost, turns := harnessResult(log)
+	cost, turns, source, models := r.turnCost(log, byModelBefore)
 	r.mu.Lock()
 	r.current, r.kind = nil, ""
 	r.agentCPU += u.CPU
 	r.cost += cost
+	r.priced = r.priced || source == results.CostListPrice
+	r.reported = r.reported || source == results.CostHarness
+	if r.models == nil {
+		r.models = map[string]float64{}
+	}
+	for m, c := range models {
+		r.models[m] += c
+	}
 	r.mu.Unlock()
 
 	after, calls := r.meter.Total()
@@ -577,7 +591,7 @@ func (r *runner) agent(ctx context.Context, it *status.Item, v suite.Version, ro
 	s.TokensCacheWrite, s.TokensCacheRead, s.TokensTotal = delta.CacheWrite, delta.CacheRead, delta.Total()
 	s.ModelCalls = calls - callsBefore
 	setUsage(&s, u)
-	s.HarnessCostUSD, s.HarnessTurns = cost, turns
+	s.HarnessCostUSD, s.HarnessTurns, s.CostSource = cost, turns, source
 
 	if ctx.Err() != nil {
 		r.step(s)
@@ -586,7 +600,7 @@ func (r *runner) agent(ctx context.Context, it *status.Item, v suite.Version, ro
 	if err := sandbox.Chown(ctx, r.langImage, r.ws.dir); err != nil {
 		return err
 	}
-	if r.harness.StateDir != "" {
+	if r.spec.StateDir != "" {
 		if err := sandbox.Chown(ctx, r.langImage, r.stateDir()); err != nil {
 			return err
 		}
@@ -621,7 +635,7 @@ func (r *runner) resume(v suite.Version, round int) bool {
 
 // hasState reports whether an earlier turn left harness state to continue.
 func (r *runner) hasState() bool {
-	if r.harness.StateDir == "" {
+	if r.spec.StateDir == "" {
 		return false
 	}
 	entries, err := os.ReadDir(r.stateDir())
@@ -645,24 +659,40 @@ func (r *runner) step(s results.Step) {
 	fmt.Fprintf(r.stepsFile, "%s\n", b)
 }
 
-// harnessResult reads the cost and turn count a harness prints about itself
-// as its last JSON line (Claude Code's --output-format json does).
-func harnessResult(log string) (float64, int64) {
-	lines := strings.Split(strings.TrimSpace(log), "\n")
-	for i := len(lines) - 1; i >= 0 && i >= len(lines)-20; i-- {
-		var res struct {
-			Cost  float64 `json:"total_cost_usd"`
-			Turns int64   `json:"num_turns"`
-		}
-		l := strings.TrimSpace(lines[i])
-		if !strings.HasPrefix(l, "{") || !strings.Contains(l, `"num_turns"`) {
+// turnCost is what one agent turn cost: what the harness reported, or,
+// when it reports nothing, the tokens the meter counted during the turn at
+// list price. It also says which (results.CostHarness, CostListPrice, or
+// "" when neither is known) and the cost per model.
+func (r *runner) turnCost(log string, before map[string]meter.Tokens) (float64, int64, string, map[string]float64) {
+	res := harness.Read(r.harness, log)
+	if res.Reported {
+		return res.CostUSD, res.Turns, results.CostHarness, res.Models
+	}
+	models := map[string]float64{}
+	for m := range res.Models {
+		models[m] = 0
+	}
+	cost, priced, unpriced := 0.0, false, false
+	for m, t := range r.meter.ByModel() {
+		d := sub(t, before[m])
+		if d.Total() == 0 {
 			continue
 		}
-		if json.Unmarshal([]byte(l), &res) == nil {
-			return res.Cost, res.Turns
+		p, ok := pricing.Lookup(m)
+		if !ok {
+			unpriced = true
+			continue
 		}
+		c := p.Cost(d.Input, d.Output, d.CacheWrite, d.CacheRead)
+		cost += c
+		models[m] += c
+		priced = true
 	}
-	return 0, 0
+	if !priced || unpriced {
+		// A cost that leaves out tokens is worse than none.
+		return 0, res.Turns, "", models
+	}
+	return cost, res.Turns, results.CostListPrice, models
 }
 
 // summarise folds one version's steps into its summary.
@@ -830,7 +860,15 @@ func (r *runner) finish(err error) {
 		rec.AgentSeconds += v.AgentSeconds
 		rec.AgentCPUSeconds += v.AgentCPUSeconds
 	}
-	rec.Models = analysis.Models(filepath.Join(r.cfg.Out, "logs"))
+	rec.Models = modelUse(r.models)
+	switch {
+	case r.reported && r.priced:
+		rec.CostSource = results.CostMixed
+	case r.reported:
+		rec.CostSource = results.CostHarness
+	case r.priced:
+		rec.CostSource = results.CostListPrice
+	}
 	switch {
 	case errors.Is(err, ErrBudget):
 		rec.Stopped = "token budget spent"
@@ -891,4 +929,22 @@ func randID() string {
 	b := make([]byte, 4)
 	_, _ = crand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// modelUse lists the models a run used, most spent first.
+func modelUse(by map[string]float64) []results.ModelUse {
+	var out []results.ModelUse
+	for m, c := range by {
+		if m == "" {
+			continue
+		}
+		out = append(out, results.ModelUse{Model: m, CostUSD: float64(int64(c*1e6+0.5)) / 1e6})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CostUSD != out[j].CostUSD {
+			return out[i].CostUSD > out[j].CostUSD
+		}
+		return out[i].Model < out[j].Model
+	})
+	return out
 }

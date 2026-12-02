@@ -1,4 +1,4 @@
-# Harness
+| `model-calls.jsonl` | one line per model call: path, status, the model that answered, tokens, time. No content. |# Harness
 
 `psts grade <language> <harness>` takes one agent harness through the whole
 product story in one language. It borrows the measurement approach from
@@ -45,9 +45,9 @@ it.
 
 How much the agent remembers is `-session`. Each turn runs in a new
 container, but the harness's own state folder (settings, its own memory
-files) is kept for the whole run (`state_dir` in `harness.json`, kept as
+files) is kept for the whole run (`StateDir` in the harness's `Spec`, kept as
 `agent-state/` in the results); what `-session` decides is whether a turn
-continues the previous conversation (`resume_args`; `--continue` for
+continues the previous conversation (`Turn.Resume`; `--continue` for
 Claude Code):
 
 | `-session` | A new conversation | What the agent knows of earlier versions |
@@ -205,15 +205,15 @@ On a terminal the run is a dashboard, redrawn in place:
 
 ```
 
-- **Top:** tokens for the whole run against `-max-tokens`, what the harness
-  reported spending, and the CPU (with a short history) and memory of the
+- **Top:** tokens for the whole run against `-max-tokens`, what the run
+  cost so far, and the CPU (with a short history) and memory of the
   container running now, plus the agent's CPU over the whole run.
 - **Plan:** every spec version from the start. The one in progress opens
   into its phases (agent, build, start, test, and the same again per fix
   round), each ticked with its time and result; tests count up live.
   Finished versions fold to one line.
 - **Agent:** what the agent is doing, read from the harness's output
-  (`feed` in `harness.json`): files read and edited, commands run, what it
+  (the harness's `Parse`): files read and edited, commands run, what it
   says. psts's own steps are marked `psts`, failing tests `✗`.
 
 Colours follow the meaning (green passed, red failed, yellow fix rounds and
@@ -253,7 +253,7 @@ and `run.json` records which one a run used. See `prompts/README.md`.
 languages/<name>/Dockerfile     toolchain image, tagged psts-lang-<name>;
                                 LABEL psts.language="Go 1.27" names it in the task
 harnesses/<name>/Dockerfile     FROM the language image, adds the harness
-harnesses/<name>/harness.json   how to run it; see harnesses/README.md
+harnesses/<name>/<name>.go      how to run it and read its output; see harnesses/README.md
 ```
 
 A language is only an environment: the toolchain image the agent works in
@@ -262,6 +262,18 @@ in and nothing else; libraries, frameworks and tools are the agent's choice.
 
 A harness is usable if it can run a prompt to completion non-interactively,
 use a shell, and take its model base URL from an environment variable.
+
+## Cost
+
+`harness_cost_usd` in `run.json` and `steps.jsonl` is what the agent's turns
+cost. Harnesses that report their own cost (Claude Code does, also on a
+subscription, as the API price) are taken at their word. For the others,
+psts prices the tokens the meter counted, per model that answered (the
+meter reads the `model` of every response), at the list prices in
+`internal/pricing/<provider>.json`. `cost_source` says which: `harness`,
+`list-price`, or `mixed`. A turn that used a model with no list price gets
+no cost at all rather than a partial one: add the model to the price file.
+`models` in `run.json` is the cost per model either way.
 
 ## Keeping the agent from peeking
 

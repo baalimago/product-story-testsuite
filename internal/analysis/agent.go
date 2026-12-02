@@ -9,60 +9,31 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/baalimago/product-story-testsuite/internal/harness"
 	"github.com/baalimago/product-story-testsuite/internal/results"
 )
 
 // Models reads which models answered in a run, from every agent log in
-// logsDir: Claude Code's result events carry modelUsage with the cost per
-// model, its init event the model it started with. Most spent
-// first; nil when no log says.
+// logsDir, read through the run's harness: the models its sessions started
+// with and the cost per model it reported. Most spent first; nil when no
+// log says. Runs record this in run.json since psts priced every harness;
+// this is for older runs.
 func Models(logsDir string) []results.ModelUse {
+	h := runHarness(filepath.Dir(logsDir))
 	paths, _ := filepath.Glob(filepath.Join(logsDir, "*-agent.log"))
-	by := map[string]*results.ModelUse{}
-	use := func(m string) *results.ModelUse {
-		if by[m] == nil {
-			by[m] = &results.ModelUse{Model: m}
-		}
-		return by[m]
-	}
+	by := map[string]float64{}
 	for _, p := range paths {
-		f, err := os.Open(p)
+		b, err := os.ReadFile(p)
 		if err != nil {
 			continue
 		}
-		sc := bufio.NewScanner(f)
-		sc.Buffer(make([]byte, 1<<20), 16<<20)
-		for sc.Scan() {
-			line := sc.Bytes()
-			if len(line) == 0 || line[0] != '{' {
-				continue
-			}
-			var ev struct {
-				Type       string `json:"type"`
-				Subtype    string `json:"subtype"`
-				Model      string `json:"model"`
-				ModelUsage map[string]struct {
-					CostUSD float64 `json:"costUSD"`
-				} `json:"modelUsage"`
-			}
-			if json.Unmarshal(line, &ev) != nil {
-				continue
-			}
-			switch {
-			case ev.Type == "system" && ev.Subtype == "init" && ev.Model != "":
-				use(ev.Model)
-			case ev.Type == "result":
-				for m, u := range ev.ModelUsage {
-					use(m).CostUSD += u.CostUSD
-				}
-			}
+		for m, c := range harness.Read(h, string(b)).Models {
+			by[m] += c
 		}
-		f.Close()
 	}
 	var out []results.ModelUse
-	for _, m := range by {
-		m.CostUSD = float64(int64(m.CostUSD*1e6+0.5)) / 1e6
-		out = append(out, *m)
+	for m, c := range by {
+		out = append(out, results.ModelUse{Model: m, CostUSD: float64(int64(c*1e6+0.5)) / 1e6})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].CostUSD != out[j].CostUSD {
@@ -74,8 +45,7 @@ func Models(logsDir string) []results.ModelUse {
 }
 
 // Agent is how the agent worked on one version, over all its rounds, read
-// from logs/<version>-r<round>-agent.log. Only Claude Code's stream-json
-// output is understood so far; other harnesses give zeros.
+// from logs/<version>-r<round>-agent.log through the harness's own Parse.
 type Agent struct {
 	ToolCalls  int `json:"tool_calls"`
 	ToolErrors int `json:"tool_errors"`
@@ -100,17 +70,17 @@ var (
 )
 
 // agentLogs reads every round's log for version v in dir.
-func agentLogs(dir, v string) Agent {
+func agentLogs(dir, v string, h harness.Harness) Agent {
 	var a Agent
 	paths, _ := filepath.Glob(filepath.Join(dir, v+"-r*-agent.log"))
 	sort.Strings(paths)
 	for _, p := range paths {
-		a.add(p)
+		a.add(p, h)
 	}
 	return a
 }
 
-func (a *Agent) add(path string) {
+func (a *Agent) add(path string, h harness.Harness) {
 	f, err := os.Open(path)
 	if err != nil {
 		return
@@ -119,38 +89,18 @@ func (a *Agent) add(path string) {
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 16<<20)
 	for sc.Scan() {
-		line := sc.Bytes()
-		if len(line) == 0 || line[0] != '{' {
-			continue
-		}
-		var ev struct {
-			Type    string `json:"type"`
-			Message struct {
-				Content []struct {
-					Type    string `json:"type"`
-					Name    string `json:"name"`
-					IsError bool   `json:"is_error"`
-					Input   struct {
-						Command string `json:"command"`
-					} `json:"input"`
-				} `json:"content"`
-			} `json:"message"`
-		}
-		if json.Unmarshal(line, &ev) != nil {
-			continue
-		}
-		for _, c := range ev.Message.Content {
-			switch {
-			case ev.Type == "assistant" && c.Type == "tool_use":
+		for _, e := range h.Parse(sc.Text()) {
+			switch e.Kind {
+			case harness.Tool:
 				a.ToolCalls++
 				if a.Tools == nil {
 					a.Tools = map[string]int{}
 				}
-				a.Tools[c.Name]++
-				if c.Name == "Bash" {
-					a.shell(c.Input.Command)
+				a.Tools[e.Tool]++
+				if e.Shell != "" {
+					a.shell(e.Shell)
 				}
-			case ev.Type == "user" && c.Type == "tool_result" && c.IsError:
+			case harness.ToolError:
 				a.ToolErrors++
 			}
 		}
@@ -173,4 +123,21 @@ func (a *Agent) shell(cmd string) {
 			*c.n++
 		}
 	}
+}
+
+// runHarness is the harness of the run in dir, from its run.json; runs
+// without one, or from a harness this psts doesn't have, are read as
+// Claude Code's, the only harness before there were others.
+func runHarness(dir string) harness.Harness {
+	var rec struct {
+		Harness string `json:"harness"`
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "run.json")); err == nil {
+		_ = json.Unmarshal(b, &rec)
+	}
+	if h, err := harness.Get(rec.Harness); err == nil {
+		return h
+	}
+	h, _ := harness.Get("claude-code")
+	return h
 }

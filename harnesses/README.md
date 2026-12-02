@@ -1,30 +1,106 @@
 # Harnesses
 
-A harness is the agent under test. Each folder holds:
+A harness is the agent under test. Each one is a self-contained folder,
+`harnesses/<name>/`, that nothing else in psts knows the inside of:
 
-- `Dockerfile`: starts `ARG BASE` / `FROM ${BASE}` (the language image,
-  `psts-lang-<language>`) and installs the harness. The result is tagged
-  `psts-<language>-<harness>`.
-- `harness.json`:
+```
+harnesses/<name>/Dockerfile        installs the harness on the language image
+harnesses/<name>/<name>.go         implements harness.Harness and registers it
+harnesses/<name>/<name>_test.go    its Command and Parse, against real output
+harnesses/<name>/README.md         auth, models, quirks
+```
 
-| Key | Meaning |
-|-----|---------|
-| `command` | argv that runs one prompt to completion, non-interactively. `{prompt}` is replaced with the prompt text, `{model}` with `-model` |
-| `model_args` | appended to `command` only when `-model` is given |
-| `version_command` | argv printing the harness version, recorded in `run.json` |
-| `upstream` | the real provider, e.g. `https://api.anthropic.com` |
-| `base_url_env` | env var the harness reads its API base URL from; set to the meter |
-| `auth` | list of `{name, env, header}` ways to authenticate. The real credential is read from `env` on the host and sent by the meter in `header` (`Bearer ` is added for `Authorization`); inside the container `env` holds a dummy. `-auth <name>` picks one; by default the first whose variable is set |
-| `env` | extra env vars for the container |
-| `state_dir` | where the harness keeps its sessions and memory in the container. psts mounts one folder there for the whole run (`agent-state/` in the results), so every turn sees what earlier turns left. Leave it out for a harness with no state |
-| `resume_args` | added from the second turn on, to continue the previous session (`--continue` for Claude Code) |
-| `feed` | how to read the harness's output for the live activity feed: `claude-stream-json`, or leave it out for plain lines |
+`harnesses/harnesses.go` imports every folder, one line each. Adding a
+harness means a new folder and one import line, so several can be written
+side by side without touching each other.
 
-The agent runs as root in a new container every turn, with the workspace
-mounted at `/workspace` and its state folder at `state_dir`. The container
-is thrown away after the turn; the workspace and the state folder are kept
-for the whole run, so the agent continues where it left off. Its model traffic goes through the
-meter, which holds the real key and counts tokens.
+## The interface
+
+`internal/harness`:
+
+```go
+type Harness interface {
+	Spec() Spec                // name, Dockerfile, version command, auth, env, state folder
+	Command(t Turn) []string   // argv for one turn: Turn{Prompt, Model, Resume, Auth}
+	Parse(line string) []Event // one line of its output -> what happened
+}
+```
+
+Register it from the package's `init`:
+
+```go
+//go:embed Dockerfile
+var build embed.FS
+
+func init() { harness.Register(myHarness{}) }
+```
+
+### Spec
+
+| Field | Meaning |
+|-------|---------|
+| `Name` | what `psts grade <language> <name>` takes; the folder's name |
+| `Build` | the docker build context, usually the embedded `Dockerfile`. It starts with `ARG BASE` / `FROM ${BASE}` (the language image, `psts-lang-<language>`) and installs the harness system-wide. The result is tagged `psts-<language>-<name>` |
+| `Version` | argv printing the harness version, recorded in `run.json`; the leaderboard groups by it |
+| `Auth` | ways to reach a provider. `-auth <name>` picks one, else the first whose `Env` is set on the host. See below |
+| `Env` | extra env vars for the container |
+| `StateDir` | where the harness keeps its sessions and memory in the container. psts mounts one folder there for the whole run (`agent-state/` in the results), so a turn with `Resume` can continue the last session. Empty for no state |
+
+### Auth and the meter
+
+The agent never holds a real credential. Each `Auth` says:
+
+| Field | Meaning |
+|-------|---------|
+| `Name` | the `-auth` value, e.g. `api-key`, `subscription`, `openai` |
+| `Env` | the host variable with the real credential; in the container it holds `psts-dummy-key` |
+| `Header` | the header the meter sends the credential upstream in (`Bearer ` is added for `Authorization`) |
+| `Upstream` | the provider's base URL, e.g. `https://api.openai.com` |
+| `BaseURLEnv` | the variable the harness reads its base URL from; psts sets it to the meter |
+| `BaseURLPath` | added to the meter URL in `BaseURLEnv`, for harnesses that expect `/v1` in it |
+
+The meter forwards every request to `Upstream`, counts the tokens of every
+response (Anthropic Messages, OpenAI Chat Completions and Responses) and
+notes which model answered. A harness whose provider is set in a config file
+rather than an env var can write that file from `Command` (`sh -c`), reading
+the meter URL from `BaseURLEnv`.
+
+### Command
+
+One turn, run to completion without asking anything, as root, in a fresh
+container with the workspace at `/workspace` (the working directory). Put
+the harness in its most autonomous mode: no approvals, no sandbox of its
+own (the container is the sandbox). `Turn.Model` is `-model` (empty: the
+harness's default); `Turn.Resume` means continue the last session in
+`StateDir`.
+
+### Parse
+
+Turn one line of output (stdout and stderr merged) into events. Prefer the
+harness's JSON event stream if it has one.
+
+| Kind | Fields | Used for |
+|------|--------|----------|
+| `Start` | `Model` | the feed; models in `run.json` |
+| `Say` | `Text` | the feed |
+| `Tool` | `Tool` (its own name), `Detail` (what the feed shows after it: a path, a pattern), `Shell` (the command, for shell tools) | the feed; tool counts and the build/test/curl classification in `psts report` |
+| `ToolError` | | tool error counts |
+| `Done` | `CostUSD`, `Turns`, `Models` (cost per model), `Failed` | cost in `run.json` |
+| `Info` | `Text` | the feed (`harness.Plain(line)`) |
+
+If the harness reports no cost, leave `CostUSD` at 0: psts prices the
+metered tokens at list price (`internal/pricing/<provider>.json`) and marks
+`cost_source: list-price` in `run.json`. Add the provider's models there if
+they are missing; a turn with an unpriced model gets no cost.
+
+Test `Parse` against output captured from a real run of the harness.
+
+## The harnesses
+
+| Name | Status |
+|------|--------|
+| `claude-code` | done: API key or subscription (see below) |
+| `codex`, `pi`, `clai`, `opencode`, `deepseek` | folders reserved, not implemented yet |
 
 ## Claude Code: API key or subscription
 

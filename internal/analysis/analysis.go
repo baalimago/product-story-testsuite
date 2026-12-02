@@ -19,6 +19,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	_ "github.com/baalimago/product-story-testsuite/harnesses"
 )
 
 // Run is the analysis of one run, one entry per spec version that has a
@@ -68,6 +70,7 @@ func Load(ctx context.Context, dir string, versions []string) (Run, error) {
 	if err != nil {
 		return out, err
 	}
+	h := runHarness(dir)
 	prev := ""
 	for _, v := range versions {
 		if !tags[v] {
@@ -82,7 +85,7 @@ func Load(ctx context.Context, dir string, versions []string) (Run, error) {
 		if err != nil {
 			return out, fmt.Errorf("%s at %s: %w", ws, v, err)
 		}
-		av.Agent = agentLogs(filepath.Join(dir, "logs"), v)
+		av.Agent = agentLogs(filepath.Join(dir, "logs"), v, h)
 		out.Versions = append(out.Versions, av)
 		prev = v
 	}

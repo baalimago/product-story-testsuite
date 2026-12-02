@@ -1,12 +1,19 @@
 package run
 
 import (
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/baalimago/product-story-testsuite/internal/harness"
+	"github.com/baalimago/product-story-testsuite/internal/meter"
 	"github.com/baalimago/product-story-testsuite/internal/results"
 	"github.com/baalimago/product-story-testsuite/internal/suite"
 )
@@ -32,13 +39,56 @@ func TestSummariseFoldsRounds(t *testing.T) {
 	}
 }
 
-func TestHarnessResult(t *testing.T) {
-	log := "some output\n{\"type\":\"result\",\"total_cost_usd\":1.25,\"num_turns\":42}\n"
-	if cost, turns := harnessResult(log); cost != 1.25 || turns != 42 {
-		t.Fatalf("got %v %v", cost, turns)
+// fakeHarness reports a cost only when its log says "cost".
+type fakeHarness struct{}
+
+func (fakeHarness) Spec() harness.Spec            { return harness.Spec{Name: "fake"} }
+func (fakeHarness) Command(harness.Turn) []string { return nil }
+func (fakeHarness) Parse(line string) []harness.Event {
+	switch line {
+	case "cost":
+		return []harness.Event{{Kind: harness.Done, CostUSD: 1.25, Turns: 42}}
+	case "start":
+		return []harness.Event{{Kind: harness.Start, Model: "claude-sonnet-5-5"}}
 	}
-	if cost, turns := harnessResult("no json here"); cost != 0 || turns != 0 {
-		t.Fatal("parsed something from plain text")
+	return nil
+}
+
+func TestTurnCost(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"model":"claude-sonnet-5-5","usage":{"input_tokens":1000000,"output_tokens":100000}}`)
+	}))
+	defer up.Close()
+	m, err := meter.Start("127.0.0.1:0", meter.Config{Upstream: up.URL, KeyHeader: "x-api-key", Key: "k"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	r := &runner{harness: fakeHarness{}, meter: m}
+
+	if cost, turns, src, _ := r.turnCost("output\ncost\n", nil); cost != 1.25 || turns != 42 || src != results.CostHarness {
+		t.Fatalf("reported: %v %v %q", cost, turns, src)
+	}
+	before := m.ByModel()
+	resp, err := http.Post(m.URL()+"/v1/messages", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	io.ReadAll(resp.Body)
+	resp.Body.Close()
+	for i := 0; i < 200; i++ {
+		if _, c := m.Total(); c >= 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cost, _, src, models := r.turnCost("start", before)
+	if src != results.CostListPrice || cost != 3 || models["claude-sonnet-5-5"] != 3 {
+		t.Fatalf("priced: %v %q %v", cost, src, models)
+	}
+	if cost, _, src, _ := r.turnCost("", m.ByModel()); cost != 0 || src != "" {
+		t.Fatalf("no tokens in the turn: %v %q", cost, src)
 	}
 }
 
@@ -75,13 +125,13 @@ func TestResumeBySession(t *testing.T) {
 		{SessionTurn, "1.1.0", 0, false}, {SessionTurn, "1.1.0", 1, false},
 	} {
 		r := &runner{cfg: Config{Out: out, Session: c.session}}
-		r.harness.StateDir = "/psts-state"
+		r.spec.StateDir = "/psts-state"
 		if got := r.resume(suite.MustVersion(c.version), c.round); got != c.want {
 			t.Errorf("%s %s round %d: resume %v, want %v", c.session, c.version, c.round, got, c.want)
 		}
 	}
 	empty := &runner{cfg: Config{Out: t.TempDir(), Session: SessionRun}}
-	empty.harness.StateDir = "/psts-state"
+	empty.spec.StateDir = "/psts-state"
 	if empty.resume(suite.MustVersion("1.1.0"), 1) {
 		t.Error("nothing to resume before the first turn")
 	}

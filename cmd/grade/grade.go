@@ -31,7 +31,7 @@ type command struct {
 func Command() *command {
 	c := &command{}
 	fs := flag.NewFlagSet("grade", flag.ContinueOnError)
-	fs.StringVar(&c.root, "root", ".", "suite checkout holding specs/, languages/, harnesses/ and prompts/")
+	fs.StringVar(&c.root, "root", ".", "suite checkout holding specs/, languages/ and prompts/")
 	fs.StringVar(&c.cfg.Model, "model", "", "model passed to the harness; empty for the harness default")
 	fs.StringVar(&c.cfg.Auth, "auth", "", "harness auth mode, e.g. api-key or subscription (default the first with a credential set)")
 	fs.Int64Var(&c.cfg.MaxTokens, "max-tokens", 0, "stop-loss: stop the run once this many tokens are used; 0 = no limit")

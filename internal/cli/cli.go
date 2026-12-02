@@ -16,6 +16,7 @@ import (
 	"github.com/baalimago/product-story-testsuite/cmd/grade"
 	"github.com/baalimago/product-story-testsuite/cmd/report"
 	"github.com/baalimago/product-story-testsuite/cmd/site"
+	_ "github.com/baalimago/product-story-testsuite/harnesses"
 	"github.com/baalimago/product-story-testsuite/internal/app"
 )
 
