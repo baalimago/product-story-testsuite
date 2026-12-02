@@ -288,6 +288,22 @@ render();
 let pending = 0;
 const ro = new ResizeObserver(() => { cancelAnimationFrame(pending); pending = requestAnimationFrame(() => { const rs = view(), es = entriesOf(rs), t = tracks.find(t => t.key === S.track); drawScatter(rs, es, t ? t.versions.length : 0); drawLines(es); }); });
 ro.observe($('scatter')); ro.observe($('lines'));
+// Header ticker: the standings of the newest story, then what the product
+// owner said last in each release.
+(() => {
+  const box = $('ticker'); if (!box) return;
+  const items = entriesOf(runs.filter(r => r.track === (tracks[0] || {}).key)).filter(e => e.passed !== null).map((e, i) =>
+    `<span><b>#${i + 1}</b><i class="sw s${slot(e.lang)}"></i><b>${esc(langName(e.lang))}</b> ${esc(modelName(e.model))} <i>${num(e.passed)}/${(tracks[0] || {versions: []}).versions.length} · ${money(e.cost)}</i></span>`);
+  const said = (D.releases || []).map(r => {
+    const t = (r.intro || '').match(/[^.!?]+[.!?]+["”]?/g) || [];
+    return t.length ? `<span><i>PO, ${esc(r.version)}:</i><q>${esc(t[t.length - 1].trim())}</q></span>` : '';
+  }).filter(Boolean);
+  const mix = [];
+  for (let i = 0; i < Math.max(items.length, said.length); i++) { if (items[i]) mix.push(items[i]); if (said[i]) mix.push(said[i]); }
+  if (!mix.length) return;
+  box.innerHTML = mix.join('') + `<span aria-hidden="true" style="display:contents">${mix.join('')}</span>`;
+  box.style.setProperty('--tk', Math.max(30, mix.length * 6) + 's');
+})();
 // Release cards are fixed so the track's sideways scroll never clips them.
 for (const li of document.querySelectorAll('.track li')) {
   const pop = li.querySelector('.pop'); if (!pop) continue;
