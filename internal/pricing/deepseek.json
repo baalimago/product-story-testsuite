@@ -1,0 +1,11 @@
+{
+  "provider": "deepseek",
+  "as_of": "2026-12-02",
+  "source": "https://api-docs.deepseek.com/quick_start/pricing",
+  "note": "USD per million tokens at the peak rate (01:00-04:00 and 06:00-10:00 UTC on weekdays); off-peak is half. Input is the cache-miss price, cache_read the cache-hit price. DeepSeek bills no cache writes, so they cost as input. deepseek-v4-flash is a retired name served and billed as deepseek-flash.",
+  "models": {
+    "deepseek-flash":    {"input": 0.30, "output": 1.20, "cache_write": 0.30, "cache_read": 0.006},
+    "deepseek-v4-flash": {"input": 0.30, "output": 1.20, "cache_write": 0.30, "cache_read": 0.006},
+    "deepseek-v4-pro":   {"input": 1.32, "output": 3.96, "cache_write": 1.32, "cache_read": 0.044}
+  }
+}

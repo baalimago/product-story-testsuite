@@ -101,8 +101,13 @@ Test `Parse` against output captured from a real run of the harness.
 |------|--------|
 | `claude-code` | done: API key or subscription (see below) |
 | `codex` | done: OpenAI API key; priced at list price |
+| `gemini` | done: Gemini API key; priced at list price |
+| `pi` | done: Anthropic, OpenAI or DeepSeek API key; priced at list price |
+| `deepseek` | done: DeepSeek API key; DeepSeek Harness (dsh), priced at list price |
+| `clai` | done: Anthropic or OpenAI API key; priced at list price |
+| `kimi` | done: Moonshot API key; Kimi Code CLI, priced at list price |
 | `qwen-code` | done: Alibaba Model Studio (DashScope) API key; priced at list price |
-| `pi`, `clai`, `opencode`, `deepseek` | folders reserved, not implemented yet |
+| `opencode` | folder reserved, not implemented yet |
 
 ## Claude Code: API key or subscription
 

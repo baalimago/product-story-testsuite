@@ -1,0 +1,10 @@
+{"type":"init","timestamp":"2026-12-02T10:45:34.077Z","session_id":"78103e9b-d0c4-4650-a504-9c2aa94f9ad6","model":"gemini-fake"}
+{"type":"message","timestamp":"2026-12-02T10:45:34.077Z","role":"user","content":"write hi to f.txt"}
+{"type":"tool_use","timestamp":"2026-12-02T10:45:34.120Z","tool_name":"run_shell_command","tool_id":"run_shell_command__run_shell_command_1796208334100_0","parameters":{"command":"echo hi > f.txt && ls"}}
+{"type":"tool_result","timestamp":"2026-12-02T10:45:34.184Z","tool_id":"run_shell_command__run_shell_command_1796208334100_0","status":"success","output":"f.txt"}
+{"type":"message","timestamp":"2026-12-02T10:45:34.194Z","role":"assistant","content":"All done: wrote f.txt","delta":true}
+{"type":"result","timestamp":"2026-12-02T10:45:34.196Z","status":"success","stats":{"total_tokens":2120,"input_tokens":2000,"output_tokens":100,"cached":800,"input":1200,"duration_ms":120,"tool_calls":1,"models":{"gemini-fake-001":{"total_tokens":2120,"input_tokens":2000,"output_tokens":100,"cached":800,"input":1200}}}}
+{"type":"tool_use","timestamp":"2026-12-02T10:45:35.000Z","tool_name":"replace","tool_id":"replace_1","parameters":{"file_path":"/workspace/main.go","instruction":"x","old_string":"a\nb","new_string":"a\nb\nc"}}
+{"type":"tool_result","timestamp":"2026-12-02T10:45:35.100Z","tool_id":"replace_1","status":"error","output":"no match"}
+{"type":"message","timestamp":"2026-12-02T10:45:35.200Z","role":"assistant","content":"Summary of the change","delta":false}
+{"type":"error","timestamp":"2026-12-02T10:45:35.300Z","severity":"warning","message":"Loop detected"}
