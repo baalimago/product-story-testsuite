@@ -1,6 +1,8 @@
 package site
 
 import (
+	"github.com/baalimago/product-story-testsuite/internal/app"
+
 	"bytes"
 	"embed"
 	"encoding/json"
@@ -65,20 +67,9 @@ var funcs = template.FuncMap{
 	"num":    func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) },
 	"date":   func(s Site) string { return s.Generated.Format("2 January 2006") },
 	"inline": inline,
-	"latest": latestRun,
+	"bench":  func() string { return app.Version },
 	"model":  modelName,
 	"day":    func(t time.Time) string { return t.UTC().Format("2 Jan 2006") },
-}
-
-// latestRun is the most recently started run, which the header names.
-func latestRun(s Site) *Run {
-	var out *Run
-	for i := range s.Runs {
-		if out == nil || s.Runs[i].Started.After(out.Started) {
-			out = &s.Runs[i]
-		}
-	}
-	return out
 }
 
 var claudeModel = regexp.MustCompile(`^claude-([a-z]+)-(\d+)(?:-(\d+))?$`)

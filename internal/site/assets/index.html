@@ -1,11 +1,24 @@
 {{define "main"}}
 <section class="band hero" id="method">
   <div class="wrap">
-    <h1>Optimize for product shenanigans</h1>
+    <p class="tk-crumb">Projects / Kennel API / KNL-15</p>
+    <p class="tk-key"><span class="tk-ico epic" aria-hidden="true">⚡</span>KNL-15 · Epic</p>
+    <h1>Optimize for product shenanigans <span class="tk-sp">∞ pts</span></h1>
+    <dl class="tk-fields">
+      <div><dt>Status</dt><dd><span class="loz prog">In progress</span></dd></div>
+      <div><dt>Reporter</dt><dd><span class="tk-av" style="--av:#ff8b00" aria-hidden="true">PO</span>Product owner</dd></div>
+      <div><dt>Assignee</dt><dd><span class="tk-av" style="--av:#00875a" aria-hidden="true">AI</span>Coding agent</dd></div>
+      <div><dt>Priority</dt><dd><span class="prio" aria-hidden="true">⇈</span>Highest</dd></div>
+      <div><dt>Fix versions</dt><dd>{{len .Releases}} releases</dd></div>
+      <div><dt>Due</dt><dd><span class="loz blk">Yesterday</span></dd></div>
+      <div><dt>Benchmark</dt><dd>v{{bench}}</dd></div>
+      <div><dt>Source</dt><dd><a href="{{.Repo}}">GitHub</a></dd></div>
+    </dl>
+    <h2 class="tk-sec">Description</h2>
     <p class="lede">A coding agent builds a dog daycare API from an OpenAPI spec, then lives through {{len .Releases}} releases of a product owner changing their mind. Hidden tests grade every release. See which language, model and harness keep up.</p>
 
     <figure class="track-fig">
-      <figcaption>The story. Hover a release to see what the product owner wanted, and why.</figcaption>
+      <figcaption><span class="tk-sec">Linked issues</span> Hover a release to read the product owner's comment.</figcaption>
       <div class="scroll">
         <ol class="track" style="--n:{{len .Releases}}">
           {{- range .Releases}}
@@ -22,7 +35,7 @@
     </figure>
 
     <figure class="flow-fig">
-      <figcaption>Every release, graded the same way</figcaption>
+      <figcaption><span class="tk-sec">Workflow</span> Every release, graded the same way</figcaption>
       <ol class="stations">
         <li><b>Spec</b><span>OpenAPI + changelog</span></li>
         <li class="agent"><b>Agent</b><span>own container · {{.Setup.AgentCPUs}} CPU</span></li>
@@ -49,12 +62,12 @@
 
     <div class="grid2">
       <div class="panel">
-        <h2 id="lead-title">Leaderboard</h2>
+        <h2><span class="tk-gk">KNL-201</span><span id="lead-title">Leaderboard</span></h2>
         <p class="sub">Releases passed, mean of complete runs. Ties go to the cheaper.</p>
         <div id="board-rank" class="rank" role="list"></div>
       </div>
       <div class="panel">
-        <h2>Cost against distance</h2>
+        <h2><span class="tk-gk">KNL-202</span>Cost against distance</h2>
         <p class="sub">One dot per run. Up and left is better.</p>
         <div class="fig" id="scatter" role="img" aria-label="Spend per run against releases passed"></div>
       </div>
@@ -62,7 +75,7 @@
 
     <div class="panel">
       <div class="panel-head">
-        <h2>Through the story</h2>
+        <h2><span class="tk-gk">KNL-203</span>Through the story</h2>
         <div class="seg" role="tablist" aria-label="Measure">
           <button type="button" role="tab" data-metric="cum" aria-selected="true">Spend so far</button>
           <button type="button" role="tab" data-metric="c">Spend per release</button>
@@ -76,7 +89,7 @@
     </div>
 
     <div class="panel">
-      <h2>Every run, release by release</h2>
+      <h2><span class="tk-gk">KNL-204</span>Every run, release by release</h2>
       <div class="scroll"><div id="runs" class="board" role="table" aria-label="Every run, release by release"></div></div>
       <ul class="legend">
         <li><span class="c first">✓</span>first try</li>
