@@ -1,0 +1,47 @@
+{{define "main"}}
+<section class="band hero">
+  <div class="wrap">
+    <div class="hero-head">
+      <div class="hero-text">
+        <p class="kicker">The product story</p>
+        <h1>{{len .Releases}} releases of one kennel API, each a little stranger than the last</h1>
+        <p class="lede">A dog daycare wants software. Then it takes cats, then bookings, then a second site, then reports for the owners. The agent gets each release as an OpenAPI file and the changelog below, never the next one, and has to change its own code to match. Releases follow semver as it is practised, not as it is preached.</p>
+      </div>
+      <dl class="figures">
+        <div><dt>Majors</dt><dd>{{.Findings.Majors}}</dd><p>{{if eq .Setup.Session "major"}}each starts a fresh agent session{{else}}each breaks the API{{end}}</p></div>
+        <div><dt>Hidden tests</dt><dd>{{.Findings.MaxTests}}</dd><p>at the largest release</p></div>
+      </dl>
+    </div>
+  </div>
+</section>
+<section class="band tight">
+  <div class="wrap">
+    <div class="rel-head" aria-hidden="true"><span>Release</span><span>What the product team said</span><span>How the runs did</span></div>
+    <ol class="releases">
+    {{- range .Releases}}
+      <li class="rel {{.Kind}}">
+        <div class="rv"><span class="ver">{{.Version}}</span><span class="kind">{{if eq .Version "1.0.0"}}first release{{else}}{{.Kind}}{{end}}</span></div>
+        <div class="rt">
+          <p>{{inline .Intro}}</p>
+          <p class="meta">{{if .Tests}}{{.Tests}} hidden tests{{end}}{{range .NewScenarios}}<span class="tag">load test: {{.}}</span>{{end}} <a href="{{$.Repo}}/blob/main/specs/{{.Version}}/CHANGES.md">changelog</a></p>
+        </div>
+        <div class="ro">
+          {{- if .Runs}}
+          <div class="bar" role="img" aria-label="{{.FirstTry}} first try, {{.Fixed}} after fixes, {{.Slow}} too slow, {{.Failed}} failing, of {{.Runs}} runs">
+            {{if .FirstTry}}<span class="first" style="{{width .FirstTry .Runs}}"></span>{{end}}{{if .Fixed}}<span class="fixed" style="{{width .Fixed .Runs}}"></span>{{end}}{{if .Slow}}<span class="slow" style="{{width .Slow .Runs}}"></span>{{end}}{{if .Failed}}<span class="failed" style="{{width .Failed .Runs}}"></span>{{end}}
+          </div>
+          <p class="meta">{{.FirstTry}} first try{{if .Fixed}} · {{.Fixed}} after fixes{{end}}{{if .Slow}} · {{.Slow}} too slow{{end}}{{if .Failed}} · {{.Failed}} failing{{end}}</p>
+          {{- else}}<p class="meta">no runs yet</p>{{end}}
+        </div>
+      </li>
+    {{- end}}
+    </ol>
+    <ul class="legend">
+      <li><span class="c first">✓</span>first try</li>
+      <li><span class="c fixed">2</span>after fix rounds</li>
+      <li><span class="c slow">⏱</span>too slow under load</li>
+      <li><span class="c failed">✕</span>tests failing</li>
+    </ul>
+  </div>
+</section>
+{{end}}

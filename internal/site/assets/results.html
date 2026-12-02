@@ -1,0 +1,103 @@
+{{define "main"}}
+<section class="band hero">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="kicker">Results · {{len .Runs}} runs, {{len .Langs}} languages{{range .Setup.Harnesses}}, {{.}}{{end}}</p>
+      <h1>Release by release, language by language</h1>
+      <p class="lede">{{.Findings.Lead}} Pick a measure to see how it moved through the story. Thick lines are a language’s mean over its complete runs, thin lines single runs; hover for the values.</p>
+    </div>
+    <div class="panel">
+      <div class="seg" role="tablist" aria-label="Measure" data-for="switch">
+        <button role="tab" data-metric="cum" aria-selected="true">Spend so far</button>
+        <button role="tab" data-metric="cost">Spend per release</button>
+        <button role="tab" data-metric="tokens">Tokens</button>
+        <button role="tab" data-metric="minutes">Agent time</button>
+        <button role="tab" data-metric="fix">Fix rounds</button>
+        <button role="tab" data-metric="mem">Service memory</button>
+        <button role="tab" data-metric="p99">p99 latency</button>
+      </div>
+      <p class="chart-note muted" id="metric-note"></p>
+      <div class="fig tall" id="switch" data-chart="switch" role="img" aria-label="Chosen measure per release by language"></div>
+    </div>
+  </div>
+</section>
+
+<section class="band zone">
+  <div class="wrap">
+    <div class="sec-head"><h2>By language</h2></div>
+    {{template "langtable" .}}
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <div class="sec-head">
+      <h2>Where runs broke</h2>
+      <p class="muted">Every release a run did not pass, and why. A release that fails doesn’t stop the run: the next one starts from that code.</p>
+    </div>
+    {{template "board" .}}
+    <div class="scroll">
+    <table class="data stack">
+      <thead><tr><th>Run</th><th>Release</th><th>Outcome</th><th>Why</th><th class="n">Spent there</th></tr></thead>
+      <tbody>
+      {{- range $r := .Runs}}{{range .Cells}}{{if or (eq .Status "slow") (eq .Status "failed")}}
+      <tr>
+        <td data-l="Run"><span class="sw s{{$r.Slot}}"></span>{{$r.Label}}</td>
+        <td data-l="Release"><code>{{.Version}}</code></td>
+        <td data-l="Outcome"><span class="c {{.Status}} sm">{{glyph .Status .FixRounds}}</span> {{if eq .Status "slow"}}too slow{{else}}{{.TestsPassed}} of {{.TestsTotal}} tests{{end}}</td>
+        <td data-l="Why" class="why">{{.Why}}</td>
+        <td data-l="Spent" class="n">{{money .Cost}}</td>
+      </tr>
+      {{- end}}{{end}}{{end}}
+      </tbody>
+    </table>
+    </div>
+  </div>
+</section>
+
+<section class="band zone">
+  <div class="wrap">
+    <div class="sec-head"><h2>Every run</h2></div>
+    <div class="scroll">
+    <table class="data">
+      <thead><tr><th>Run</th><th>Harness</th><th class="n">Passed</th><th class="n">Fix rounds</th><th class="n">Spend</th><th class="n">Tokens</th><th class="n">Agent time</th><th class="n">Peak memory</th>{{if .Findings.HasCode}}<th class="n">Code lines</th>{{end}}</tr></thead>
+      <tbody>
+      {{- range .Runs}}
+      <tr{{if not .Complete}} class="partial"{{end}}>
+        <td><span class="sw s{{.Slot}}"></span>{{.Label}}{{if not .Complete}}<small> stopped at {{.Attempted}} of {{len .Cells}}: {{.Stopped}}</small>{{end}}</td>
+        <td>{{.Harness}}{{if .Model}} · {{.Model}}{{end}}</td>
+        <td class="n">{{.Passed}}/{{.Attempted}}</td>
+        <td class="n">{{.FixRounds}}</td>
+        <td class="n">{{money .Cost}}</td>
+        <td class="n">{{tokens .TokensF}}</td>
+        <td class="n">{{hours .Hours}}</td>
+        <td class="n">{{mibi .PeakMem}}</td>
+        {{if $.Findings.HasCode}}<td class="n">{{if .CodeLines}}{{.CodeLines}}{{else}}–{{end}}</td>{{end}}
+      </tr>
+      {{- end}}
+      </tbody>
+    </table>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <div class="sec-head">
+      <h2>The same conditions for every language</h2>
+      <p class="muted">From the newest run. Compare numbers only between runs with the same setup; each run records its own in run.json.</p>
+    </div>
+    <dl class="specs">
+      <div><dt>Harness</dt><dd>{{range $i, $h := .Setup.Harnesses}}{{if $i}}, {{end}}{{$h}}{{end}}</dd></div>
+      <div><dt>Prompt</dt><dd><a href="{{.Repo}}/tree/main/prompts/{{.Setup.Prompts}}">{{.Setup.Prompts}}</a></dd></div>
+      <div><dt>Agent session</dt><dd>new one per {{.Setup.Session}}</dd></div>
+      <div><dt>Fix rounds</dt><dd>up to {{.Setup.Rounds}} per release</dd></div>
+      <div><dt>Agent container</dt><dd>{{.Setup.AgentCPUs}} CPU, {{.Setup.AgentMemory}}</dd></div>
+      <div><dt>Service container</dt><dd>{{.Setup.ServiceCPUs}} CPU, {{.Setup.ServiceMemory}}</dd></div>
+      <div><dt>Database</dt><dd>{{if .Setup.Database}}{{.Setup.Database}}{{else}}none{{end}}</dd></div>
+      <div><dt>Load</dt><dd>{{.Setup.BenchRate}} req/s for {{num .Setup.BenchSeconds}} s, {{.Setup.BenchAnimals}} animals</dd></div>
+      <div><dt>Speed gate</dt><dd>over {{num .Setup.MaxTimeoutPct}}% slower than {{num .Setup.TimeoutMs}} ms fails</dd></div>
+    </dl>
+  </div>
+</section>
+{{end}}

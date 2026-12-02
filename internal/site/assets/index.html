@@ -1,0 +1,55 @@
+{{define "main"}}
+<section class="band hero">
+  <div class="wrap">
+    <div class="hero-head">
+      <div class="hero-text">
+        <p class="kicker">A benchmark for coding agents and the languages they write</p>
+        <h1>{{.Findings.Title}}</h1>
+        <p class="lede">An agent builds a kennel booking API from an OpenAPI spec, then keeps it alive through {{len .Versions}} releases of changing, sometimes contradictory requirements. Hidden tests and a load test grade every release. We count what each language costs to carry the whole way. {{.Findings.Lead}}</p>
+      </div>
+      {{if .Langs}}
+      <dl class="figures">
+        {{with .Findings.Cheapest}}<div><dt>Cheapest per run</dt><dd>{{money .Cost.Mean}}</dd><p><span class="sw s{{.Slot}}"></span>{{.Name}}</p></div>{{end}}
+        {{with .Findings.Furthest}}<div><dt>Most releases passed</dt><dd>{{num .Passed.Mean}}<small>/{{len $.Versions}}</small></dd><p><span class="sw s{{.Slot}}"></span>{{.Name}}</p></div>{{end}}
+        <div><dt>Runs</dt><dd>{{len .Runs}}</dd><p>{{len .Langs}} languages</p></div>
+      </dl>
+      {{end}}
+    </div>
+    {{template "board" .}}
+  </div>
+</section>
+
+<section class="band zone">
+  <div class="wrap three">
+    <div>
+      <h2>An API that keeps changing</h2>
+      <p>{{len .Releases}} releases of a kennel API, from “register a dog” to multi-site booking with invoices and reports. Minor releases break things the way real ones do: a field added in a patch, a 409 where there used to be a 400, a major that renames everything.</p>
+      <p><a class="more" href="story.html">Read the story</a></p>
+    </div>
+    <div>
+      <h2>Graded where the agent can’t look</h2>
+      <p>The agent only ever sees the current spec and its changelog. Hidden black-box tests, a database that must survive a kill and an upgrade, and a load test with a {{num .Setup.TimeoutMs}} ms timeout decide each release. Failures come back as a report for up to {{.Setup.Rounds}} fix rounds.</p>
+      <p><a class="more" href="method.html">How a run works</a></p>
+    </div>
+    <div>
+      <h2>Measured to the token</h2>
+      <p>Every model call goes through a metering proxy; every container has its own cgroup. Per release we keep tokens, dollars, agent time, CPU, memory and latency, so languages can be compared on what they cost to maintain, not only to write.</p>
+      <p><a class="more" href="results.html">See all results</a></p>
+    </div>
+  </div>
+</section>
+
+{{if .Langs}}
+<section class="band">
+  <div class="wrap">
+    <div class="sec-head">
+      <h2>{{.Findings.CostTitle}}</h2>
+      <p class="muted">Dollars spent so far at each release, mean of each language’s complete runs; thin lines are single runs. Costs are what the harness reported.</p>
+    </div>
+    <div class="panel"><div class="fig tall" data-chart="cum" role="img" aria-label="Cumulative spend per release by language"></div></div>
+    {{template "langtable" .}}
+  </div>
+</section>
+{{end}}
+{{end}}
+

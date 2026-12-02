@@ -16,6 +16,7 @@ and spread, down to the code each run wrote and how the agent worked.
 - [`docs/HARNESS.md`](docs/HARNESS.md): `psts grade <language> <harness>`, the run that takes an agent through the story
 - [`languages/`](languages/README.md): the environments a run can use (Go, TypeScript, Rust, Java)
 - [`docs/RESULTS.md`](docs/RESULTS.md): what a run records, and `psts report` for charts and CSV
+- [`docs/SITE.md`](docs/SITE.md): `psts site`, the public website that explains the benchmark and shows the results
 - [`docs/TESTS.md`](docs/TESTS.md): the hidden test suite (Go) and its failure report
 - [`docs/CONVENTIONS.md`](docs/CONVENTIONS.md): how specs are laid out and what an implementation must honour
 - [`specs/`](specs/): one folder per version, each with `openapi.yaml` and `CHANGES.md`

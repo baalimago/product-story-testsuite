@@ -15,6 +15,7 @@ import (
 
 	"github.com/baalimago/product-story-testsuite/cmd/grade"
 	"github.com/baalimago/product-story-testsuite/cmd/report"
+	"github.com/baalimago/product-story-testsuite/cmd/site"
 	"github.com/baalimago/product-story-testsuite/internal/app"
 )
 
@@ -37,6 +38,7 @@ func Commands(name string) map[string]cmd.Command {
 	commands := map[string]cmd.Command{
 		"grade|g":   grade.Command(),
 		"report|r":  report.Command(),
+		"site|s":    site.Command(),
 		"version|v": versionCommand{},
 	}
 	commands["man"] = cmd.NewManCommand(cmd.ManCommandConfig{

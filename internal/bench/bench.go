@@ -79,6 +79,17 @@ func Introduces(v suite.Version) bool {
 	return false
 }
 
+// Starts lists the scenarios that start at version v ("3.0.0").
+func Starts(v string) []string {
+	var out []string
+	for _, sc := range scenarios {
+		if sc.since == v {
+			out = append(out, sc.name)
+		}
+	}
+	return out
+}
+
 // Applies lists the scenarios (besides the mixed one) that exist at v.
 func Applies(v suite.Version) []string {
 	var out []string
