@@ -35,6 +35,7 @@ func LoadStory(dir string) ([]Release, error) {
 		}
 	}
 	sort.Slice(versions, func(i, j int) bool { return semverLess(versions[i], versions[j]) })
+	said := ownerLines()
 	var out []Release
 	prev := ""
 	for _, v := range versions {
@@ -42,6 +43,9 @@ func LoadStory(dir string) ([]Release, error) {
 		intro, err := changelogIntro(path)
 		if err != nil {
 			return nil, err
+		}
+		if line, ok := said[v]; ok {
+			intro = line
 		}
 		sections, err := changelogSections(path)
 		if err != nil {
@@ -139,4 +143,29 @@ var (
 func inline(s string) template.HTML {
 	h := codeSpan.ReplaceAllString(html.EscapeString(s), "<code>$1</code>")
 	return template.HTML(boldSpan.ReplaceAllString(h, "<b>$1</b>"))
+}
+
+// ownerLines reads assets/owner.md: what the product owner said for each
+// release, in their own voice. It is site only; the agent gets CHANGES.md.
+// A release without a line keeps its changelog's opening words.
+func ownerLines() map[string]string {
+	b, err := assets.ReadFile("assets/owner.md")
+	if err != nil {
+		return nil
+	}
+	out := map[string]string{}
+	v := ""
+	for _, line := range strings.Split(string(b), "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "## "):
+			v = strings.TrimPrefix(line, "## ")
+		case v != "" && line != "":
+			if out[v] != "" {
+				out[v] += " "
+			}
+			out[v] += line
+		}
+	}
+	return out
 }
