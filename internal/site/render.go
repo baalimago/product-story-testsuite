@@ -7,7 +7,10 @@ import (
 	"html/template"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
+	"strings"
+	"time"
 )
 
 //go:embed assets
@@ -62,4 +65,33 @@ var funcs = template.FuncMap{
 	"num":    func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) },
 	"date":   func(s Site) string { return s.Generated.Format("2 January 2006") },
 	"inline": inline,
+	"latest": latestRun,
+	"model":  modelName,
+	"day":    func(t time.Time) string { return t.UTC().Format("2 Jan 2006") },
+}
+
+// latestRun is the most recently started run, which the header names.
+func latestRun(s Site) *Run {
+	var out *Run
+	for i := range s.Runs {
+		if out == nil || s.Runs[i].Started.After(out.Started) {
+			out = &s.Runs[i]
+		}
+	}
+	return out
+}
+
+var claudeModel = regexp.MustCompile(`^claude-([a-z]+)-(\d+)(?:-(\d+))?$`)
+
+// modelName shows claude-sonnet-5-5 as Sonnet 5.5, like the page's script.
+func modelName(m string) string {
+	x := claudeModel.FindStringSubmatch(m)
+	if x == nil {
+		return m
+	}
+	out := strings.ToUpper(x[1][:1]) + x[1][1:] + " " + x[2]
+	if x[3] != "" {
+		out += "." + x[3]
+	}
+	return out
 }

@@ -35,6 +35,7 @@ type Release struct {
 	Version      string    `json:"version"`
 	Kind         string    `json:"kind"` // "major", "minor" or "patch"
 	Intro        string    `json:"intro"`
+	Quip         string    `json:"quip,omitempty"`
 	Changes      []Section `json:"changes,omitempty"`
 	NewScenarios []string  `json:"scenarios,omitempty"`
 }

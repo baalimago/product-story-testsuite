@@ -181,18 +181,15 @@ table.data{width:100%;border-collapse:collapse;font-size:14px;margin-top:12px}
 .tkey .k.patch{width:8px;height:8px;border:2px solid var(--ink)}
 .tkey .ld{color:var(--warn)}
 
-/* header ticker: standings, then the product owner's punchlines */
+/* header: the newest run on the board */
 .strip-in{flex-wrap:nowrap}
-.ticker{flex:1;overflow:hidden;position:relative;font-size:14px;mask-image:linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent);-webkit-mask-image:linear-gradient(90deg,transparent,#000 6%,#000 94%,transparent)}
-.tk-run{display:flex;width:max-content;animation:tick var(--tk,60s) linear infinite}
-.ticker:hover .tk-run{animation-play-state:paused}
-.tk-run span{white-space:nowrap;padding-right:34px;display:inline-flex;align-items:center;gap:6px}
-.tk-run b{font-weight:600}
-.tk-run i{font-style:normal;opacity:.75}
-.tk-run q{font-style:italic}
-.tk-run .sw{margin:0;border:1px solid rgba(255,255,255,.6)}
-@keyframes tick{to{transform:translateX(-50%)}}
-@media(prefers-reduced-motion:reduce){.tk-run{animation:none}}
+.latest{margin-left:auto;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lt-k{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;border:1px solid currentColor;border-radius:3px;padding:1px 5px;margin-right:6px;opacity:.85}
+.lt-d{opacity:.75}
+@media(max-width:600px){.strip-in{flex-wrap:wrap;gap:0 12px}.latest{order:3;flex-basis:100%;margin:-4px 0 0;font-size:13px}.lt-d{display:none}}
+/* quips under a release on the track */
+.track .qp{font-style:italic;font-size:12.5px;line-height:1.25;color:var(--muted);text-align:center;width:max-content;max-width:110px;margin-top:-4px}
+.track li:first-child .qp{align-self:flex-start;text-align:left}
+.track li:last-child .qp{align-self:flex-end;text-align:right}
 .gh{color:#fff;display:flex;padding:6px;border-radius:4px;opacity:.9}
 .gh:hover{opacity:1;background:rgba(255,255,255,.14)}
-@media(max-width:600px){.strip-in{flex-wrap:wrap}.ticker{order:3;flex-basis:100%}}

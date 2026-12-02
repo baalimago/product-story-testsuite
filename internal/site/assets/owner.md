@@ -2,9 +2,12 @@
 
 Shown on the website's story track only. The agent never sees these lines:
 it gets each release's CHANGES.md, which this file must not change the
-meaning of. One "## version" per release, one paragraph each.
+meaning of. One "## version" per release, one paragraph each. A "> " line
+is the release's quip, a few words shown under it on the track.
 
 ## 1.0.0
+
+> Just a dog register.
 
 Great news, we won the kennel account! They need a simple dog register with check-in and check-out. MVP only, nothing fancy. I've told them two weeks.
 
@@ -26,6 +29,8 @@ The client signed a partner integration, and the partner wants "a clean, human-f
 
 ## 1.4.0
 
+> Don't ask about room B.
+
 There was an incident in room B. I won't go into it. We need to know which dogs are in heat and keep them away from the intact males. The client asked for this yesterday.
 
 ## 1.5.0
@@ -33,6 +38,8 @@ There was an incident in room B. I won't go into it. We need to know which dogs 
 Owners keep calling to change their phone number, and staff update every one of their dogs by hand. Give owners their own records. Also the partner wants to send their whole dog list in one go. Can't be that hard, it's just a file.
 
 ## 2.0.0
+
+> Let's add cats!
 
 Big one! The client is expanding into cats, so everything that says dog now says animal. The partner hasn't budgeted for an upgrade, so the old API has to keep working exactly as it is. I've called it a "phased migration" in the deck.
 
@@ -46,6 +53,8 @@ Bit awkward. The insurer did an audit and found that anyone on the wifi can dele
 
 ## 3.0.0
 
+> Let's be a hotel!
+
 The client wants customers to book ahead, like a hotel. Check-in is going away, it's all reservations now. The partner's deadline for leaving `/v1` was last month, so `/v1` goes too. I'll handle that conversation.
 
 ## 3.1.0
@@ -57,6 +66,8 @@ Finance just found out they're still invoicing from a spreadsheet. We need night
 Fantastic news, the client bought the kennel across town! Everything needs a location now, and the new site has its own prices. Same system, obviously. They open Monday.
 
 ## 4.0.0
+
+> Last big change, promise.
 
 Turns out guests get moved mid-stay: renovations, fights, upgrades. A stay isn't one cage any more. I know we said reservations were done done. This is the last big change, I promise.
 

@@ -35,7 +35,7 @@ func LoadStory(dir string) ([]Release, error) {
 		}
 	}
 	sort.Slice(versions, func(i, j int) bool { return semverLess(versions[i], versions[j]) })
-	said := ownerLines()
+	said, quips := ownerLines()
 	var out []Release
 	prev := ""
 	for _, v := range versions {
@@ -51,7 +51,7 @@ func LoadStory(dir string) ([]Release, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Release{Version: v, Kind: kindOf(v, prev), Intro: intro, Changes: sections, NewScenarios: bench.Starts(v)})
+		out = append(out, Release{Version: v, Kind: kindOf(v, prev), Intro: intro, Quip: quips[v], Changes: sections, NewScenarios: bench.Starts(v)})
 		prev = v
 	}
 	return out, nil
@@ -146,20 +146,23 @@ func inline(s string) template.HTML {
 }
 
 // ownerLines reads assets/owner.md: what the product owner said for each
-// release, in their own voice. It is site only; the agent gets CHANGES.md.
-// A release without a line keeps its changelog's opening words.
-func ownerLines() map[string]string {
+// release, in their own voice, and the few-word quips ("> " lines) shown
+// on the track. It is site only; the agent gets CHANGES.md. A release
+// without a line keeps its changelog's opening words.
+func ownerLines() (map[string]string, map[string]string) {
 	b, err := assets.ReadFile("assets/owner.md")
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	out := map[string]string{}
+	out, quips := map[string]string{}, map[string]string{}
 	v := ""
 	for _, line := range strings.Split(string(b), "\n") {
 		line = strings.TrimSpace(line)
 		switch {
 		case strings.HasPrefix(line, "## "):
 			v = strings.TrimPrefix(line, "## ")
+		case v != "" && strings.HasPrefix(line, "> "):
+			quips[v] = strings.TrimPrefix(line, "> ")
 		case v != "" && line != "":
 			if out[v] != "" {
 				out[v] += " "
@@ -167,5 +170,5 @@ func ownerLines() map[string]string {
 			out[v] += line
 		}
 	}
-	return out
+	return out, quips
 }

@@ -9,7 +9,7 @@
       <div class="scroll">
         <ol class="track" style="--n:{{len .Releases}}">
           {{- range .Releases}}
-          <li class="{{.Kind}}" tabindex="0"><span class="dot"></span><span class="v">{{.Version}}</span>{{if .NewScenarios}}<span class="ld" aria-label="load test starts">⚡</span>{{end}}<span class="pop" role="tooltip"><span class="pv">{{.Version}} <small>{{if eq .Version "1.0.0"}}first release{{else}}{{.Kind}}{{end}}</small></span><span class="pw">The product owner</span><span class="pi">{{inline .Intro}}</span>{{range .Changes}}<span class="ph">{{.Title}}</span><ul>{{range .Items}}<li>{{inline .}}</li>{{end}}</ul>{{end}}{{range .NewScenarios}}<em>⚡ load test from here: {{.}}</em>{{end}}</span></li>
+          <li class="{{.Kind}}" tabindex="0"><span class="dot"></span><span class="v">{{.Version}}</span>{{if .Quip}}<span class="qp">{{.Quip}}</span>{{end}}{{if .NewScenarios}}<span class="ld" aria-label="load test starts">⚡</span>{{end}}<span class="pop" role="tooltip"><span class="pv">{{.Version}} <small>{{if eq .Version "1.0.0"}}first release{{else}}{{.Kind}}{{end}}</small></span><span class="pw">The product owner</span><span class="pi">{{inline .Intro}}</span>{{range .Changes}}<span class="ph">{{.Title}}</span><ul>{{range .Items}}<li>{{inline .}}</li>{{end}}</ul>{{end}}{{range .NewScenarios}}<em>⚡ load test from here: {{.}}</em>{{end}}</span></li>
           {{- end}}
         </ol>
       </div>
