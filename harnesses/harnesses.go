@@ -9,6 +9,7 @@ import (
 	_ "github.com/baalimago/product-story-testsuite/harnesses/claude-code"
 	_ "github.com/baalimago/product-story-testsuite/harnesses/codex"
 	_ "github.com/baalimago/product-story-testsuite/harnesses/deepseek"
+	_ "github.com/baalimago/product-story-testsuite/harnesses/gemini"
 	_ "github.com/baalimago/product-story-testsuite/harnesses/opencode"
 	_ "github.com/baalimago/product-story-testsuite/harnesses/pi"
 )
