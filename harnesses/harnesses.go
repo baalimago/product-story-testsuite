@@ -11,4 +11,5 @@ import (
 	_ "github.com/baalimago/product-story-testsuite/harnesses/deepseek"
 	_ "github.com/baalimago/product-story-testsuite/harnesses/opencode"
 	_ "github.com/baalimago/product-story-testsuite/harnesses/pi"
+	_ "github.com/baalimago/product-story-testsuite/harnesses/qwen-code"
 )
