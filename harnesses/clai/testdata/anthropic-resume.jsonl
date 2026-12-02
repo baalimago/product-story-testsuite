@@ -1,0 +1,5 @@
+{"type":"psts_start","model":"claude-sonnet-5-5"}
+{"type":"reply_delta","text":"Done: the server builds."}
+{"type":"reply","text":"Done: the server builds."}
+{"type":"chat","id":"01a2365d-6d33-718f-aa9b-f9977eceb1de"}
+{"type":"diagnostic","name":"clai.run_summary","subsystem":"clai","level":"info","message":"query done in 0s","facts":{"outcome":"done","chat_id":"01a2365d-6d33-718f-aa9b-f9977eceb1de","duration_ms":4,"tokens_in":150,"tokens_cached":50,"tokens_out":40,"tool_calls":0,"tool_failures":0,"tools":{}}}

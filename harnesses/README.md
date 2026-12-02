@@ -104,7 +104,8 @@ Test `Parse` against output captured from a real run of the harness.
 | `gemini` | done: Gemini API key; priced at list price |
 | `pi` | done: Anthropic, OpenAI or DeepSeek API key; priced at list price |
 | `deepseek` | done: DeepSeek API key; DeepSeek Harness (dsh), priced at list price |
-| `clai`, `opencode` | folders reserved, not implemented yet |
+| `clai` | done: Anthropic or OpenAI API key; priced at list price |
+| `opencode` | folder reserved, not implemented yet |
 
 ## Claude Code: API key or subscription
 
