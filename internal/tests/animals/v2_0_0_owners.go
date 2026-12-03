@@ -16,7 +16,7 @@ import (
 
 const (
 	ownerRule  = "Owner: give either `owner_id` (an existing owner) or `owner` (name and phone), not both and not neither (`400 validation_failed`). An unknown `owner_id` is `422 unknown_owner`. An inline `owner` is matched to the existing owner with the same phone number, and that owner is used as it is."
-	importRule = "`POST /animals/import` takes newline-delimited JSON, one `AnimalInput` per line. Each line is imported or rejected on its own, by the same rules as `POST /animals`; `errors` has one entry per rejected line with its `line` (from 1, counting blank lines) and `code`."
+	importRule = "An import takes newline-delimited JSON, one input per line. Each line is imported or rejected on its own, by the same rules as registering one animal; `errors` has one entry per rejected line with its `line` (from 1, counting blank lines) and `code`."
 	v1Rule     = "Until 3.0.0 the Kennel API 1.5.0 stays served, unchanged, under `/v1`, on the same data as this API, but only knows dogs. Cats don't exist in `/v1`. A cage holding a cat shows `dog_id: null` there but is not free (placing a dog in it is `409 cage_occupied`). Asking for a cage the dog may not use is `400 invalid_placement`, and automatic placement skips such cages."
 	ndjson     = "application/x-ndjson"
 )
@@ -46,7 +46,7 @@ func mustJSON(v any) string {
 }
 
 func createOwner(t *suite.T, name, ph string) obj {
-	r := t.Do("POST", "/owners", obj{"name": name, "phone": ph})
+	r := t.Do("POST", "/owners", ownerWire(t, obj{"name": name, "phone": ph}))
 	t.Status(r, 201)
 	o := r.Obj(t)
 	if _, ok := o["id"].(string); !ok {
@@ -66,10 +66,42 @@ func of(t *suite.T, species string, ownerID any, overrides obj) obj {
 	return createAnimal(t, species, o)
 }
 
-func importLines(t *suite.T, lines ...string) (*suite.Resp, obj) {
-	r := t.DoWith("POST", "/animals/import", strings.Join(lines, "\n"), map[string]string{"Content-Type": ndjson})
+// importPath is where animals of a species are imported.
+func importPath(t *suite.T, species string) string { return animalsPath(t, species) + "/import" }
+
+// line is one line of an import: an animalInput as it is sent.
+func line(t *suite.T, in obj) string { return mustJSON(wire(t, in)) }
+
+func importLines(t *suite.T, species string, lines ...string) (*suite.Resp, obj) {
+	r := t.DoWith("POST", importPath(t, species), strings.Join(lines, "\n"), map[string]string{"Content-Type": ndjson})
 	t.Status(r, 200)
 	return r, r.Obj(t)
+}
+
+// ownerAnimalsPath lists an owner's animals of one species.
+func ownerAnimalsPath(t *suite.T, owner any, species string) string {
+	if unified(t) {
+		return ownerPath(owner) + "/animals"
+	}
+	return ownerPath(owner) + "/" + species + "s"
+}
+
+// ownerAnimals lists an owner's animals: before 5.0.0 the dogs, then the
+// cats, then the birds, each from its own listing.
+func ownerAnimals(t *suite.T, owner any, query url.Values) ([]obj, *suite.Resp) {
+	if unified(t) {
+		return listAll(t, ownerAnimalsPath(t, owner, ""), query)
+	}
+	var out []obj
+	var last *suite.Resp
+	for _, sp := range allSpecies(t) {
+		items, r := listAll(t, ownerAnimalsPath(t, owner, sp), query)
+		for _, it := range items {
+			know(it["id"], sp)
+		}
+		out, last = append(out, items...), r
+	}
+	return out, last
 }
 
 func init() {
@@ -77,22 +109,24 @@ func init() {
 		// ---- owners ----------------------------------------------------------
 		suite.Test{
 			ID: "v2/owners/animals", Since: "2.0.0",
-			Title: "GET /owners/{owner_id}/animals lists the owner's dogs and cats, oldest first",
-			Rule:  "`GET /owners/{owner_id}/animals`: the owner's animals ordered by `created_at` ascending, one page at a time.",
+			Title: "An owner's dogs and cats are listed under the owner, one page at a time",
+			Rule:  "The owner's animals are listed under the owner, ordered by `created_at` ascending, one page at a time.",
 			Run: func(t *suite.T) {
 				o := createOwner(t, "Grace Hopper", phone())
 				d := of(t, "dog", o["id"], nil)
+				older := of(t, "cat", o["id"], nil)
 				c := of(t, "cat", o["id"], nil)
-				items, last := listAll(t, ownerPath(o["id"])+"/animals", url.Values{"limit": {"1"}})
-				t.Equal(last, "the owner's animals, oldest first", []string{fmt.Sprint(d["id"]), fmt.Sprint(c["id"])}, ids(items))
+				items, last := ownerAnimals(t, o["id"], url.Values{"limit": {"1"}})
+				want := []string{fmt.Sprint(d["id"]), fmt.Sprint(older["id"]), fmt.Sprint(c["id"])}
+				t.Equal(last, "the owner's dog and two cats, oldest first", want, ids(items))
 			},
 		},
 		suite.Test{
 			ID: "v2/owners/animals-404", Since: "2.0.0",
-			Title: "GET /owners/{owner_id}/animals for an unknown owner is 404 not_found",
+			Title: "Listing the cats of an unknown owner is 404 not_found",
 			Rule:  problemRule,
 			Run: func(t *suite.T) {
-				r := t.Do("GET", ownerPath("no-such-owner")+"/animals", nil)
+				r := t.Do("GET", ownerAnimalsPath(t, "no-such-owner", "cat"), nil)
 				t.Error(r, 404, "not_found")
 			},
 		},
@@ -101,7 +135,7 @@ func init() {
 			Title: "Errors from /owners are application/problem+json too",
 			Rule:  problemRule + " Owner phone numbers must contain at least one digit (`400 validation_failed`).",
 			Run: func(t *suite.T) {
-				r := t.Do("POST", "/owners", obj{"name": "No Digits", "phone": "call me"})
+				r := t.Do("POST", "/owners", ownerWire(t, obj{"name": "No Digits", "phone": "call me"}))
 				t.Error(r, 400, "validation_failed")
 				t.True(r, "the error is application/problem+json", strings.HasPrefix(r.ContentType, "application/problem+json"),
 					"application/problem+json", r.ContentType)
@@ -114,7 +148,7 @@ func init() {
 			Run: func(t *suite.T) {
 				ph := phone()
 				o := createOwner(t, "First", ph)
-				r := t.Do("POST", "/owners", obj{"name": "Second", "phone": reformat(ph)})
+				r := t.Do("POST", "/owners", ownerWire(t, obj{"name": "Second", "phone": reformat(ph)}))
 				t.Error(r, 409, "phone_taken")
 				t.Equal(r, "the problem names the owner who has the number", o["id"], r.Obj(t)["owner_id"])
 			},
@@ -138,11 +172,11 @@ func init() {
 				o := createOwner(t, "Old Name", phone())
 				c := of(t, "cat", o["id"], nil)
 				ph := phone()
-				r := t.Do("PUT", ownerPath(o["id"]), obj{"name": "New Name", "phone": ph})
+				r := t.Do("PUT", ownerPath(o["id"]), ownerWire(t, obj{"name": "New Name", "phone": ph}))
 				t.Status(r, 200)
 				r2, got := getAnimal(t, c["id"])
-				t.Equal(r2, "the cat shows its owner's new details", obj{"name": "New Name", "phone": ph}, got["owner"])
-				t.Equal(r2, "the cat keeps its owner_id", o["id"], got["owner_id"])
+				t.Equal(r2, "the cat shows its owner's new details", ownerShown(t, "New Name", ph), ownerOf(t, got))
+				t.Equal(r2, "the cat keeps its owner", o["id"], ownerID(t, got))
 			},
 		},
 
@@ -156,8 +190,8 @@ func init() {
 				o := createOwner(t, "Ada", ph)
 				c := of(t, "cat", o["id"], nil)
 				r, got := getAnimal(t, c["id"])
-				t.Equal(r, "the cat's owner_id", o["id"], got["owner_id"])
-				t.Equal(r, "the cat's owner details", obj{"name": "Ada", "phone": ph}, got["owner"])
+				t.Equal(r, "the cat's owner", o["id"], ownerID(t, got))
+				t.Equal(r, "the cat's owner details", ownerShown(t, "Ada", ph), ownerOf(t, got))
 			},
 		},
 		suite.Test{
@@ -169,8 +203,8 @@ func init() {
 				d := createAnimal(t, "dog", obj{"owner": obj{"name": "Dog Owner", "phone": ph}})
 				c := createAnimal(t, "cat", obj{"owner": obj{"name": "Someone Else", "phone": reformat(ph)}})
 				r, got := getAnimal(t, c["id"])
-				t.Equal(r, "the cat has the dog's owner", d["owner_id"], got["owner_id"])
-				t.Equal(r, "the existing owner's name is kept", "Dog Owner", fmt.Sprint(got["owner"].(obj)["name"]))
+				t.Equal(r, "the cat has the dog's owner", ownerID(t, d), ownerID(t, got))
+				t.Equal(r, "the existing owner's name is kept", "Dog Owner", fmt.Sprint(field(ownerOf(t, got), "name")))
 			},
 		},
 		suite.Test{
@@ -179,7 +213,7 @@ func init() {
 			Rule:  ownerRule,
 			Run: func(t *suite.T) {
 				o := createOwner(t, "Both", phone())
-				r := t.Do("POST", "/animals", animalInput("cat", obj{"owner_id": o["id"]}))
+				r := postAnimal(t, animalInput("cat", obj{"owner_id": o["id"]}))
 				t.Error(r, 400, "validation_failed")
 			},
 		},
@@ -188,7 +222,7 @@ func init() {
 			Title: "Giving neither owner nor owner_id is 400 validation_failed",
 			Rule:  ownerRule,
 			Run: func(t *suite.T) {
-				r := t.Do("POST", "/animals", animalInput("dog", obj{"owner": nil}))
+				r := postAnimal(t, animalInput("dog", obj{"owner": nil}))
 				t.Error(r, 400, "validation_failed")
 			},
 		},
@@ -197,20 +231,20 @@ func init() {
 			Title: "An unknown owner_id is 422 unknown_owner",
 			Rule:  ownerRule,
 			Run: func(t *suite.T) {
-				r := t.Do("POST", "/animals", animalInput("cat", obj{"owner": nil, "owner_id": "no-such-owner"}))
+				r := postAnimal(t, animalInput("cat", obj{"owner": nil, "owner_id": "no-such-owner"}))
 				t.Error(r, 422, "unknown_owner")
 			},
 		},
 		suite.Test{
 			ID: "v2/animals/filter-owner", Since: "2.0.0",
-			Title: "GET /animals?owner_id=... lists only that owner's animals",
-			Rule:  "`GET /animals?owner_id=...`: only this owner's animals.",
+			Title: "Listing dogs and cats with owner_id=... gives only that owner's animals",
+			Rule:  "The `owner_id` filter on a listing of animals: only this owner's animals.",
 			Run: func(t *suite.T) {
 				o := createOwner(t, "Filter", phone())
 				d := of(t, "dog", o["id"], nil)
 				c := of(t, "cat", o["id"], nil)
 				createAnimal(t, "cat", obj{"owner": obj{"name": "Other", "phone": phone()}})
-				items, last := listAll(t, "/animals", url.Values{"owner_id": {fmt.Sprint(o["id"])}})
+				items, last := listEvery(t, url.Values{"owner_id": {fmt.Sprint(o["id"])}})
 				t.Equal(last, "only the owner's animals", []string{fmt.Sprint(d["id"]), fmt.Sprint(c["id"])}, ids(items))
 			},
 		},
@@ -223,9 +257,9 @@ func init() {
 				b := createOwner(t, "To", phone())
 				c := of(t, "cat", a["id"], nil)
 				in := animalInput("cat", obj{"name": c["name"], "owner": nil, "owner_id": b["id"]})
-				r := t.Do("PUT", animalPath(c["id"]), in)
+				r := putAnimal(t, c["id"], in)
 				t.Status(r, 200)
-				t.Equal(r, "the cat has its new owner", b["id"], r.Obj(t)["owner_id"])
+				t.Equal(r, "the cat has its new owner", b["id"], ownerID(t, r.Obj(t)))
 				r2 := t.Do("GET", ownerPath(a["id"]), nil)
 				t.Status(r2, 200)
 			},
@@ -234,17 +268,18 @@ func init() {
 		// ---- import -----------------------------------------------------------
 		suite.Test{
 			ID: "v2/import/lines", Since: "2.0.0",
-			Title: "POST /animals/import imports dogs and cats, and rejects a cat with in_heat by its line number",
-			Rule:  importRule + " Cats have no `in_heat` field; sending it for a cat is `400 validation_failed`.",
+			Title: "An import of cats imports the good lines and rejects a bad one by its line number",
+			Rule:  importRule,
 			Run: func(t *suite.T) {
 				ph := phone()
 				own := obj{"name": "Importer", "phone": ph}
-				bad := animalInput("cat", obj{"owner": own, "sex": "female", "neutered": false, "in_heat": false})
-				r, res := importLines(t,
-					mustJSON(animalInput("dog", obj{"owner": own})),
+				first := animalInput("cat", obj{"owner": own})
+				second := animalInput("cat", obj{"owner": own})
+				r, res := importLines(t, "cat",
+					line(t, first),
 					"",
-					mustJSON(bad),
-					mustJSON(animalInput("cat", obj{"owner": own})),
+					line(t, animalInput("cat", obj{"owner": own, "name": ""})),
+					line(t, second),
 				)
 				t.Equal(r, "two lines imported", 2, res["imported"])
 				t.Equal(r, "one line rejected", 1, res["rejected"])
@@ -252,26 +287,26 @@ func init() {
 				t.Require(r, "one error entry", len(errs) == 1, "1", show(len(errs)))
 				e, _ := errs[0].(obj)
 				t.Equal(r, "the bad line is line 3, counting the blank line", 3, e["line"])
-				t.Equal(r, "the bad line has POST /animals's code", "validation_failed", e["code"])
+				t.Equal(r, "the bad line has the code registering it alone would give", "validation_failed", e["code"])
 				owners, _ := listAll(t, "/owners", url.Values{"phone": {ph}})
 				t.Require(r, "the imported animals' owner exists", len(owners) == 1, "1 owner", show(len(owners)))
-				items, last := listAll(t, ownerPath(owners[0]["id"])+"/animals", nil)
-				species := []any{}
+				items, last := listAll(t, ownerAnimalsPath(t, owners[0]["id"], "cat"), nil)
+				names := []any{}
 				for _, it := range items {
-					species = append(species, it["species"])
+					names = append(names, it["name"])
 				}
-				t.Equal(last, "a dog and a cat, in line order", []any{"dog", "cat"}, species)
+				t.Equal(last, "the two cats, in line order", []any{first["name"], second["name"]}, names)
 			},
 		},
 		suite.Test{
 			ID: "v2/import/keeps-going", Since: "2.0.0",
-			Title: "Import rejects a line without species and keeps going",
+			Title: "An import of dogs rejects a line without sex and keeps going",
 			Rule:  importRule,
 			Run: func(t *suite.T) {
 				own := obj{"name": "Importer", "phone": phone()}
-				r, res := importLines(t,
-					mustJSON(animalInput("dog", obj{"owner": own, "species": nil})),
-					mustJSON(animalInput("cat", obj{"owner": own})),
+				r, res := importLines(t, "dog",
+					line(t, animalInput("dog", obj{"owner": own, "sex": nil})),
+					line(t, animalInput("dog", obj{"owner": own})),
 				)
 				t.Equal(r, "one line imported", 1, res["imported"])
 				t.Equal(r, "one line rejected", 1, res["rejected"])
@@ -283,12 +318,12 @@ func init() {
 			Rule:  "At most 10,000 lines. Blank lines are skipped and not counted. More lines are rejected as a whole with `400 too_many_lines` and nothing is imported.",
 			Run: func(t *suite.T) {
 				ph := phone()
-				line := mustJSON(animalInput("cat", obj{"owner": obj{"name": "Bulk", "phone": ph}}))
+				one := line(t, animalInput("cat", obj{"owner": obj{"name": "Bulk", "phone": ph}}))
 				lines := make([]string, 10_001)
 				for i := range lines {
-					lines[i] = line
+					lines[i] = one
 				}
-				r := t.DoWith("POST", "/animals/import", strings.Join(lines, "\n"), map[string]string{"Content-Type": ndjson})
+				r := t.DoWith("POST", importPath(t, "cat"), strings.Join(lines, "\n"), map[string]string{"Content-Type": ndjson})
 				t.Error(r, 400, "too_many_lines")
 				owners, last := listAll(t, "/owners", url.Values{"phone": {ph}})
 				t.Equal(last, "nothing was imported, not even the owner", 0, len(owners))
@@ -298,7 +333,7 @@ func init() {
 		// ---- /v1 on the same data --------------------------------------------
 		suite.Test{
 			ID: "v2/v1/dog-shared", Since: "2.0.0", Until: "3.0.0",
-			Title: "A dog registered through /v1/dogs is an animal in /animals, and changes show both ways",
+			Title: "A dog registered through /v1/dogs is the same dog in /dogs, and changes show both ways",
 			Rule:  v1Rule,
 			Run: func(t *suite.T) {
 				ph := phone()
@@ -306,15 +341,15 @@ func init() {
 					"owner": obj{"name": "V1 Owner", "phone": ph}})
 				t.Status(r, 201)
 				d := r.Obj(t)
+				know(d["id"], "dog")
 				r2, a := getAnimal(t, d["id"])
-				t.Equal(r2, "the /v1 dog is an animal with species dog", "dog", a["species"])
 				t.Equal(r2, "the /v1 dog keeps its name", d["name"], a["name"])
 				t.Equal(r2, "the /v1 dog keeps its owner", d["owner_id"], a["owner_id"])
 				in := animalInput("dog", obj{"name": "Renamed", "owner": nil, "owner_id": a["owner_id"]})
-				t.Status(t.Do("PUT", animalPath(d["id"]), in), 200)
+				t.Status(putAnimal(t, d["id"], in), 200)
 				r3 := t.Do("GET", "/v1/dogs/"+url.PathEscape(fmt.Sprint(d["id"])), nil)
 				t.Status(r3, 200)
-				t.Equal(r3, "/v1 sees the change made through /animals", "Renamed", r3.Obj(t)["name"])
+				t.Equal(r3, "/v1 sees the change made through /dogs", "Renamed", r3.Obj(t)["name"])
 			},
 		},
 		suite.Test{
@@ -383,7 +418,7 @@ func init() {
 		},
 		suite.Test{
 			ID: "v2/v1/check-in-shared", Since: "2.0.0", Until: visits,
-			Title: "A dog checked in through /v1 is checked in for /animals too",
+			Title: "A dog checked in through /v1 is checked in for /dogs too",
 			Rule:  v1Rule,
 			Run: func(t *suite.T) {
 				room := createRoom(t, "large")
@@ -391,10 +426,10 @@ func init() {
 				dp := "/v1/dogs/" + url.PathEscape(fmt.Sprint(d["id"]))
 				r := t.Do("POST", dp+"/check-in", obj{"cage_id": cage(room, 1)["id"]})
 				t.Status(r, 201)
-				r2 := t.Do("POST", animalPath(d["id"])+"/check-in", nil)
+				r2 := t.Do("POST", animalPath(t, d["id"])+"/check-in", nil)
 				t.Error(r2, 409, "already_checked_in")
 				r3, got := getRoom(t, room["id"])
-				t.Equal(r3, "/animals room view shows the dog in its cage", d["id"], cage(got, 1)["animal_id"])
+				t.Equal(r3, "the room view shows the dog in its cage", d["id"], ref(t, cage(got, 1)))
 				checkOut(t, d["id"])
 			},
 		},

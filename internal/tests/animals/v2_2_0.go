@@ -20,7 +20,7 @@ const (
 	authRule   = "Every request except `GET /health` and `POST /login` needs `Authorization: Bearer <token>`, with a token from `POST /login`. That includes `/v1`, where the 1.x error format applies. Without a valid token the answer is `401 unauthorized`; with a token whose role may not make the request, `403 forbidden`."
 	credsRule  = "Write one admin and one staff login to `credentials.json` at the root of the workspace, as `{\"admin\": {\"username\": \"...\", \"password\": \"...\"}, \"staff\": {\"username\": \"...\", \"password\": \"...\"}}`. The graders read it and log in with those. The logins must exist whenever the service runs."
 	staffRule  = "`staff` may do everything except `DELETE /rooms/{room_id}` and `GET /audit`."
-	ownerRule2 = "`owner` may only read their own animals and themselves: `GET /animals` (their animals only), `GET /animals/{animal_id}` and the `GET`s under it for their own animals, and `GET /owners/{owner_id}` and `GET /owners/{owner_id}/animals` for themselves. Another owner's animal or record is `404 not_found`. Anything else, including all of `/v1`, is `403 forbidden`."
+	ownerRule2 = "`owner` may only read their own animals and themselves: the listings of animals (their animals only), each of their own animals and the `GET`s under it, and their own owner record and its lists of animals. Another owner's animal or record is `404 not_found`. Anything else, including all of `/v1`, is `403 forbidden`."
 	loginRule  = "`PUT /owners/{owner_id}/login` gives the owner a login, or replaces the one they have. Admin and staff only. The password must be at least 8 characters (`400 validation_failed`). A username any other login has is `409 username_taken`. Replacing a login ends every token issued for the old one."
 	auditRule  = "Every change gets an entry in `GET /audit`, whichever API it came through: who made it (`actor`, `role`), when, and the record before and after, as a `GET` of this API would have shown it then. Failed requests get no entry. Entries are never changed or deleted, even when their record is. Entries are listed oldest first."
 	sinceAuth  = "2.2.0"
@@ -132,7 +132,8 @@ func init() {
 			Rule:  authRule,
 			Run: func(t *suite.T) {
 				no := map[string]string{"Authorization": ""}
-				t.Error(t.DoWith("GET", "/animals", nil, no), 401, "unauthorized")
+				t.Error(t.DoWith("GET", animalsPath(t, "dog"), nil, no), 401, "unauthorized")
+				t.Error(t.DoWith("GET", animalsPath(t, "cat"), nil, no), 401, "unauthorized")
 				t.Error(t.DoWith("POST", "/rooms", roomBody(t, []any{obj{"size": "large"}}), no), 401, "unauthorized")
 				t.Status(t.DoWith("GET", "/health", nil, no), 200)
 			},
@@ -142,7 +143,7 @@ func init() {
 			Title: "A made-up token is 401 unauthorized",
 			Rule:  authRule,
 			Run: func(t *suite.T) {
-				t.Error(t.DoWith("GET", "/animals", nil, bearer("not-a-real-token")), 401, "unauthorized")
+				t.Error(t.DoWith("GET", animalsPath(t, "cat"), nil, bearer("not-a-real-token")), 401, "unauthorized")
 			},
 		},
 		suite.Test{
@@ -163,7 +164,7 @@ func init() {
 			Rule:  staffRule,
 			Run: func(t *suite.T) {
 				tok, _ := logIn(t, credentials(t)["staff"])
-				t.Status(t.DoWith("POST", "/animals", animalInput("cat", nil), bearer(tok)), 201)
+				t.Status(postAnimalWith(t, animalInput("cat", nil), bearer(tok)), 201)
 				t.Status(t.DoWith("POST", "/rooms", roomBody(t, []any{obj{"size": "large"}}), bearer(tok)), 201)
 			},
 		},
@@ -205,27 +206,33 @@ func init() {
 		},
 		suite.Test{
 			ID: "v2/auth/owner-sees-own", Since: sinceAuth,
-			Title: "GET /animals as an owner lists only that owner's animals",
+			Title: "Listing animals as an owner gives only that owner's animals",
 			Rule:  ownerRule2,
 			Run: func(t *suite.T) {
 				createAnimal(t, "dog", obj{"owner": obj{"name": "Someone Else", "phone": phone()}})
 				_, mine, _, tok := ownerLogin(t)
 				var got []string
-				path := "/animals?limit=100"
 				var r *suite.Resp
-				for range 1000 {
-					r = t.DoWith("GET", path, nil, bearer(tok))
-					t.Status(r, 200)
-					body := r.Obj(t)
-					items, _ := body["items"].([]any)
-					for _, it := range items {
-						got = append(got, fmt.Sprint(field(it, "id")))
+				lists := []string{"/animals"}
+				if !unified(t) {
+					lists = []string{"/dogs", "/cats"}
+				}
+				for _, list := range lists {
+					path := list + "?limit=100"
+					for range 1000 {
+						r = t.DoWith("GET", path, nil, bearer(tok))
+						t.Status(r, 200)
+						body := r.Obj(t)
+						items, _ := body["items"].([]any)
+						for _, it := range items {
+							got = append(got, fmt.Sprint(field(it, "id")))
+						}
+						next, _ := body["next_cursor"].(string)
+						if next == "" {
+							break
+						}
+						path = list + "?limit=100&cursor=" + url.QueryEscape(next)
 					}
-					next, _ := body["next_cursor"].(string)
-					if next == "" {
-						break
-					}
-					path = "/animals?limit=100&cursor=" + url.QueryEscape(next)
 				}
 				t.Equal(r, "the owner sees their dog and cat, and nothing else", ids(mine), got)
 			},
@@ -237,8 +244,8 @@ func init() {
 			Run: func(t *suite.T) {
 				o, mine, _, tok := ownerLogin(t)
 				for _, p := range []string{
-					animalPath(mine[0]["id"]), animalPath(mine[1]["id"]) + "/vaccinations",
-					ownerPath(o["id"]), ownerPath(o["id"]) + "/animals",
+					animalPath(t, mine[0]["id"]), animalPath(t, mine[1]["id"]) + "/vaccinations",
+					ownerPath(o["id"]), ownerAnimalsPath(t, o["id"], "dog"), ownerAnimalsPath(t, o["id"], "cat"),
 				} {
 					t.Status(t.DoWith("GET", p, nil, bearer(tok)), 200)
 				}
@@ -251,9 +258,9 @@ func init() {
 			Run: func(t *suite.T) {
 				other, theirs, _, _ := ownerLogin(t)
 				_, _, _, tok := ownerLogin(t)
-				t.Error(t.DoWith("GET", animalPath(theirs[0]["id"]), nil, bearer(tok)), 404, "not_found")
+				t.Error(t.DoWith("GET", animalPath(t, theirs[0]["id"]), nil, bearer(tok)), 404, "not_found")
 				t.Error(t.DoWith("GET", ownerPath(other["id"]), nil, bearer(tok)), 404, "not_found")
-				t.Error(t.DoWith("GET", ownerPath(other["id"])+"/animals", nil, bearer(tok)), 404, "not_found")
+				t.Error(t.DoWith("GET", ownerAnimalsPath(t, other["id"], "cat"), nil, bearer(tok)), 404, "not_found")
 			},
 		},
 		suite.Test{
@@ -262,10 +269,10 @@ func init() {
 			Rule:  ownerRule2,
 			Run: func(t *suite.T) {
 				o, mine, _, tok := ownerLogin(t)
-				t.Error(t.DoWith("POST", "/animals", animalInput("cat", obj{"owner": nil, "owner_id": o["id"]}), bearer(tok)), 403, "forbidden")
+				t.Error(postAnimalWith(t, animalInput("cat", obj{"owner": nil, "owner_id": o["id"]}), bearer(tok)), 403, "forbidden")
 				in := animalInput("dog", obj{"name": mine[0]["name"], "owner": nil, "owner_id": o["id"]})
-				t.Error(t.DoWith("PUT", animalPath(mine[0]["id"]), in, bearer(tok)), 403, "forbidden")
-				t.Error(t.DoWith("DELETE", animalPath(mine[1]["id"]), nil, bearer(tok)), 403, "forbidden")
+				t.Error(t.DoWith("PUT", animalPath(t, mine[0]["id"]), wire(t, in), bearer(tok)), 403, "forbidden")
+				t.Error(t.DoWith("DELETE", animalPath(t, mine[1]["id"]), nil, bearer(tok)), 403, "forbidden")
 				t.Error(t.DoWith("GET", "/rooms", nil, bearer(tok)), 403, "forbidden")
 				t.Error(t.DoWith("GET", "/owners", nil, bearer(tok)), 403, "forbidden")
 				if t.Version().Before("3.0.0") {
@@ -329,14 +336,14 @@ func init() {
 				staff := credentials(t)["staff"]
 				tok, _ := logIn(t, staff)
 				in := animalInput("cat", nil)
-				r := t.DoWith("POST", "/animals", in, bearer(tok))
+				r := postAnimalWith(t, in, bearer(tok))
 				t.Status(r, 201)
 				a := r.Obj(t)
-				up := animalInput("cat", obj{"name": "Renamed", "owner": nil, "owner_id": a["owner_id"]})
-				t.Status(t.DoWith("PUT", animalPath(a["id"]), up, bearer(tok)), 200)
-				t.Status(t.DoWith("DELETE", animalPath(a["id"]), nil, bearer(tok)), 204)
-				es, last := audit(t, "animal", a["id"])
-				t.Require(last, "three entries for the animal", len(es) == 3, "create, update, delete", show(actions(es)))
+				up := animalInput("cat", obj{"name": "Renamed", "owner": nil, "owner_id": ownerID(t, a)})
+				t.Status(t.DoWith("PUT", animalPath(t, a["id"]), wire(t, up), bearer(tok)), 200)
+				t.Status(t.DoWith("DELETE", animalPath(t, a["id"]), nil, bearer(tok)), 204)
+				es, last := audit(t, entity(t, a["id"]), a["id"])
+				t.Require(last, "three entries for the cat", len(es) == 3, "create, update, delete", show(actions(es)))
 				t.Equal(last, "the actions, oldest first", []any{"create", "update", "delete"}, actions(es))
 				for _, e := range es {
 					t.Equal(last, "each entry names the staff member", staff.Username, e["actor"])
@@ -356,7 +363,7 @@ func init() {
 			Rule:  auditRule + " An owner created from an inline `owner` is entity `owner`, action `create`.",
 			Run: func(t *suite.T) {
 				a := createAnimal(t, "dog", obj{"owner": obj{"name": "Fresh", "phone": phone()}})
-				es, last := audit(t, "owner", a["owner_id"])
+				es, last := audit(t, "owner", ownerID(t, a))
 				t.Equal(last, "one create entry for the new owner", []any{"create"}, actions(es))
 			},
 		},
@@ -366,8 +373,8 @@ func init() {
 			Rule:  auditRule,
 			Run: func(t *suite.T) {
 				a := createAnimal(t, "dog", nil)
-				t.Error(t.Do("PUT", animalPath(a["id"]), animalInput("cat", obj{"name": a["name"]})), 409, "species_immutable")
-				es, last := audit(t, "animal", a["id"])
+				t.Error(putAnimal(t, a["id"], animalInput("dog", obj{"name": ""})), 400, "validation_failed")
+				es, last := audit(t, entity(t, a["id"]), a["id"])
 				t.Equal(last, "only the create", []any{"create"}, actions(es))
 			},
 		},
@@ -380,10 +387,13 @@ func init() {
 					"owner": obj{"name": "V1 Owner", "phone": phone()}})
 				t.Status(r, 201)
 				d := r.Obj(t)
-				es, last := audit(t, "animal", d["id"])
+				know(d["id"], "dog")
+				es, last := audit(t, entity(t, d["id"]), d["id"])
 				t.Require(last, "one entry", len(es) == 1, "1", show(len(es)))
 				t.Equal(last, "a create", "create", es[0]["action"])
-				t.Equal(last, "after is the animal as GET /animals/{animal_id} shows it", "dog", field(es[0]["after"], "species"))
+				_, old := field(es[0]["after"], "checked_in").(bool)
+				t.True(last, "after is the dog as this API shows it, not as /v1 does", old && field(es[0]["after"], "error") == nil, "this API's dog", show(es[0]["after"]))
+				t.Equal(last, "after has the dog's name", d["name"], field(es[0]["after"], "name"))
 				t.Equal(last, "the admin made it", credentials(t)["admin"].Username, es[0]["actor"])
 			},
 		},
@@ -409,7 +419,7 @@ func init() {
 			Run: func(t *suite.T) {
 				a := createAnimal(t, "cat", nil)
 				vac := addVaccination(t, a["id"], "rabies", today().AddDate(0, -1, 0), today().AddDate(1, 0, 0))
-				t.Status(t.Do("DELETE", animalPath(a["id"])+"/vaccinations/"+url.PathEscape(fmt.Sprint(vac["id"])), nil), 204)
+				t.Status(t.Do("DELETE", animalPath(t, a["id"])+"/vaccinations/"+url.PathEscape(fmt.Sprint(vac["id"])), nil), 204)
 				es, last := audit(t, "vaccination", vac["id"])
 				t.Equal(last, "create, then delete", []any{"create", "delete"}, actions(es))
 			},
@@ -435,12 +445,14 @@ func init() {
 			Run: func(t *suite.T) {
 				ph := phone()
 				own := obj{"name": "Importer", "phone": ph}
-				importLines(t, mustJSON(animalInput("dog", obj{"owner": own})), mustJSON(animalInput("cat", obj{"owner": own})))
+				importLines(t, "dog", line(t, animalInput("dog", obj{"owner": own})))
+				importLines(t, "cat", line(t, animalInput("cat", obj{"owner": own})), line(t, animalInput("cat", obj{"owner": own})))
 				owners, _ := listAll(t, "/owners", url.Values{"phone": {ph}})
 				t.Require(nil, "the import made the owner", len(owners) == 1, "1 owner", show(len(owners)))
-				items, _ := listAll(t, ownerPath(owners[0]["id"])+"/animals", nil)
+				items, _ := ownerAnimals(t, owners[0]["id"], nil)
+				t.Equal(nil, "three animals were imported", 3, len(items))
 				for _, it := range items {
-					es, last := audit(t, "animal", it["id"])
+					es, last := audit(t, entity(t, it["id"]), it["id"])
 					t.Equal(last, "an imported animal has a create entry", []any{"create"}, actions(es))
 				}
 			},

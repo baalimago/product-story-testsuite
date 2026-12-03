@@ -40,7 +40,7 @@ for a notebook or a spreadsheet.
 
 ## What psts report reads from the code and the logs
 
-Code metrics come from each run's `workspace/` at every version's git tag,
+Code metrics come from each run's `history.git/` at every version's tag,
 counting only the agent's files (not `SPEC/`, `TASK.md`, `REPORT.md`, nor
 committed `node_modules/`, `target/` and the like):
 
@@ -109,8 +109,9 @@ Report files:
 | `model-calls.jsonl` | model call | tokens and status per call, no content |
 | `reports/<v>-r<round>.md`, `.json` | test run | what the agent was told |
 | `logs/<v>-r<round>-agent.log` | agent turn | the harness's own output |
-| `workspace/` | | the agent's git repo, one commit per step |
-| `agent-state/` | | the harness's state, kept for the whole run (Claude Code: session transcripts) |
+| `workspace/` | | the agent's working folder as the run left it |
+| `history.git/` | | psts's record of the workspace: one commit per step, one tag per version |
+| `agent-state/` | | the harness's state (Claude Code: session transcripts, memory files): one folder per session with `-state fresh`, one for the run with `-state kept` |
 | `db/<v>-r<round>.sql`, `.tar.gz` | round, with `-db` | the database after the round: a `pg_dump`, and the data directory the next version restores |
 
 Every row in `steps.jsonl` carries `run`, `language`, `harness` and

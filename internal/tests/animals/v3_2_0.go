@@ -186,9 +186,9 @@ func init() {
 				t.Equal(nil, "placed at the location", loc["id"], res["location_id"])
 				t.Equal(nil, "in its only room", room["id"], resRoom(t, res))
 				other := createLocation(t)
-				r := t.Do("POST", "/reservations", nights(0, 1).body(a["id"], obj{"location_id": other["id"], "room_id": room["id"]}))
+				r := t.Do("POST", "/reservations", nights(0, 1).body(t, a["id"], obj{"location_id": other["id"], "room_id": room["id"]}))
 				t.Error(r, 400, "invalid_placement")
-				t.Error(t.Do("POST", "/reservations", nights(0, 1).body(a["id"], obj{"location_id": "no-such-location"})), 400, "invalid_placement")
+				t.Error(t.Do("POST", "/reservations", nights(0, 1).body(t, a["id"], obj{"location_id": "no-such-location"})), 400, "invalid_placement")
 			},
 		},
 		suite.Test{

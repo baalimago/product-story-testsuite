@@ -37,7 +37,8 @@ func Command() *command {
 	fs.Int64Var(&c.cfg.MaxTokens, "max-tokens", 0, "stop-loss: stop the run once this many tokens are used; 0 = no limit")
 	fs.StringVar(&c.cfg.Replay, "replay", "", "grade the code of an earlier run again, version by version, with no agent: a results directory")
 	fs.IntVar(&c.runs, "runs", 1, "repeat the whole run this many times, for averages per language")
-	fs.StringVar(&c.cfg.Session, "session", run.SessionMajor, "how long an agent session lasts: major (new at each major release), version, run, or turn")
+	fs.StringVar(&c.cfg.State, "state", run.StateFresh, "what a new agent session finds in the harness's own state folder: fresh (nothing) or kept (what the session before left)")
+	fs.StringVar(&c.cfg.Session, "session", run.SessionVersion, "how long an agent session lasts: version (new at each spec version), major, run, or turn")
 	fs.IntVar(&c.cfg.Rounds, "rounds", 3, "fix rounds per version after failed tests")
 	fs.StringVar(&c.cfg.From, "from", "", "first spec version (default the first)")
 	fs.StringVar(&c.cfg.To, "to", "", "last spec version (default the newest one with tests)")
@@ -109,11 +110,17 @@ harness and model and shows the average and spread.
 	                get the same result every time (exit 1 if not).
 	                Results go to replays/ unless -out says otherwise
 	-runs           repeat the run N times (default 1)
-	-session        major: a new agent session at each major release
-	                (1.0.0, 2.0.0, 3.0.0), as after time away (default);
-	                version: one per spec version; run: one for the whole
-	                story; turn: a new one every turn. Fix rounds continue
-	                their version's session, except with turn
+	-session        version: a new agent session at each spec version, so
+	                every release starts from the code alone (default);
+	                major: one per major release (1.0.0, 2.0.0, 3.0.0);
+	                run: one for the whole story; turn: a new one every
+	                turn. Fix rounds continue their version's session,
+	                except with turn
+	-state          fresh: a new session starts with an empty harness state
+	                folder (no memory files, no earlier transcripts), like
+	                a new developer who is handed the workspace and nothing
+	                else (default); kept: the folder of the session before
+	                stays, like the same developer coming back
 	-model          model passed to the harness (default the harness's own)
 	-auth           api-key or subscription (default the first whose variable is set)
 	-max-tokens     stop-loss on total tokens; 0 = no limit
@@ -131,7 +138,7 @@ harness and model and shows the average and spread.
 	                agent gets a scratch copy; ./build.sh gets none.
 	                On by default; -db=false runs without one
 	-db-cpus, -db-memory   database limits (default 2, 1g)
-	-bench-rate     benchmark requests per second; 0 = no benchmarks (default 200)
+	-bench-rate     benchmark requests per second; 0 = no benchmarks (default 50)
 	-bench-warmup, -bench-duration   per scenario (default 3s, 10s)
 	-bench-full     every scenario at every version (default: the mixed one,
 	                and all of them where one starts, at the end of each
@@ -168,6 +175,9 @@ func (c *command) Setup(context.Context) error {
 	default:
 		return fmt.Errorf("-session must be major, version, run or turn, not %q", c.cfg.Session)
 	}
+	if c.cfg.State != run.StateFresh && c.cfg.State != run.StateKept {
+		return fmt.Errorf("-state must be fresh or kept, not %q", c.cfg.State)
+	}
 	if c.runs < 1 {
 		return errors.New("-runs must be at least 1")
 	}
@@ -178,8 +188,14 @@ func (c *command) Setup(context.Context) error {
 		if err != nil {
 			return err
 		}
-		if _, err := os.Stat(filepath.Join(abs, "workspace", ".git")); err != nil {
-			return fmt.Errorf("-replay: %s holds no run (no workspace/.git)", c.cfg.Replay)
+		found := false
+		for _, name := range []string{run.HistoryDir, filepath.Join("workspace", ".git"), "versions"} {
+			if _, err := os.Stat(filepath.Join(abs, name)); err == nil {
+				found = true
+			}
+		}
+		if !found {
+			return fmt.Errorf("-replay: %s holds no run (no %s, no workspace/.git and no versions/)", c.cfg.Replay, run.HistoryDir)
 		}
 		c.cfg.Replay = abs
 		if c.cfg.Out == "" {

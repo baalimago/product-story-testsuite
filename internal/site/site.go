@@ -202,9 +202,16 @@ func trackOf(r results.Run) (string, string) {
 		first = r.Versions[0].Version
 	}
 	db := r.Database != ""
-	key := strings.Join([]string{r.Prompts, session, strconv.FormatBool(db), strconv.Itoa(r.BenchRate),
+	state := r.State
+	if state == "" {
+		state = "kept"
+	}
+	key := strings.Join([]string{r.Prompts, session, state, strconv.FormatBool(db), strconv.Itoa(r.BenchRate),
 		strconv.FormatFloat(r.BenchTimeoutSeconds, 'f', -1, 64), strconv.Itoa(r.Rounds), first}, "|")
 	label := "Prompt " + r.Prompts + " · new session per " + session
+	if state == "fresh" {
+		label += ", harness state wiped"
+	}
 	if db {
 		label += " · Postgres"
 	}

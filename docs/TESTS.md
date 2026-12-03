@@ -16,7 +16,7 @@ make qa                          # lint, go test (incl. spec lint)
 |------|------|
 | `internal/suite/` | the framework: registry, version gating, client, assertions, report |
 | `internal/tests/v1/` | tests for 1.x (`/dogs`), one file per version that introduced them |
-| `internal/tests/animals/` | tests for 2.x and 3.0.0 (`/animals`, problem+json), one file per version |
+| `internal/tests/animals/` | tests from 2.0.0 on (problem+json), one file per version or theme. The helpers pick the register and id field per version (`/dogs`, `/cats`, `/birds` and `dog_id`... before 5.0.0, `/animals` and `animal_id` from it), so one test serves both. Inputs are written in their oldest shape and `wire` turns them into the version's (`weight_g` for cats from 2.1.0, `phones` from 2.3.0, `owner_ids` from 3.3.0); `ownerID`, `ownerOf` and `phonesOf` read them back the same way. `smoke_test.go` runs them all against a stub to catch harness crashes. |
 | `internal/bench/` | the load benchmarks run after each version's last round (see HARNESS.md) |
 | `main.go`, `internal/cli/` | entry point and command map (go_away_boilerplate `cmd`, with man page) |
 | `cmd/grade/`, `internal/run/` | the grade command and the run loop |

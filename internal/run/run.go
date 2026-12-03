@@ -79,6 +79,12 @@ type Config struct {
 	// new session per spec version) or SessionTurn (no memory at all).
 	// Fix rounds continue their version's session, except with SessionTurn.
 	Session string
+	// State is what becomes of the harness's own state folder (its memory
+	// files, settings, transcripts) when a new session starts: StateFresh
+	// (an empty folder: a new developer joins the project, and all that is
+	// handed over is the workspace) or StateKept (the folder of the session
+	// before: the same developer comes back).
+	State string
 	// Series names a set of repeated runs (psts grade -runs N) and Repeat
 	// is this run's place in it, from 1; both empty for a single run.
 	Series string
@@ -96,6 +102,12 @@ const (
 	SessionRun     = "run"
 	SessionVersion = "version"
 	SessionTurn    = "turn"
+)
+
+// What a new session finds in the harness's state folder.
+const (
+	StateFresh = "fresh"
+	StateKept  = "kept"
 )
 
 // Stop reasons.
@@ -256,7 +268,7 @@ func (r *runner) setup(ctx context.Context, cancel context.CancelCauseFunc) erro
 		BenchRate: r.cfg.Bench.Rate, BenchWarmupSeconds: r.cfg.Bench.Warmup.Seconds(),
 		BenchSeconds: r.cfg.Bench.Duration.Seconds(), BenchAnimals: r.cfg.Bench.Animals,
 		BenchTimeoutSeconds: r.cfg.Bench.Timeout.Seconds(), BenchSeedTimeoutSeconds: r.cfg.Bench.SeedTimeout.Seconds(), BenchMaxTimeoutPct: r.cfg.Bench.MaxTimeoutPct, BenchFull: r.cfg.BenchFull, Database: r.database(),
-		Series: r.cfg.Series, Repeat: r.cfg.Repeat, Session: r.cfg.Session,
+		Series: r.cfg.Series, Repeat: r.cfg.Repeat, Session: r.cfg.Session, State: r.cfg.State,
 		Started: time.Now().UTC(),
 		Images:  map[string]string{r.langImage: sandbox.ImageID(ctx, r.langImage)},
 	}
@@ -387,6 +399,11 @@ func (r *runner) plan() ([]suite.Version, error) {
 	}
 	if len(vs) == 0 {
 		return nil, fmt.Errorf("no spec versions between %s and %s", from, to)
+	}
+	// A replay that starts mid-story continues from the data the replayed
+	// run had there, when that run kept its database snapshots.
+	if r.cfg.Replay != "" && r.cfg.DB {
+		r.snapshot = snapshotBefore(r.root.Specs, filepath.Join(r.cfg.Replay, "db"), vs[0])
 	}
 	model := r.cfg.Model
 	if model == "" {
@@ -596,8 +613,13 @@ func (r *runner) agent(ctx context.Context, it *status.Item, v suite.Version, ro
 	for host, path := range r.host.Caches {
 		mounts[host] = path
 	}
+	state := r.stateDir(v, round)
 	if r.spec.StateDir != "" {
-		mounts[r.stateDir()] = r.spec.StateDir
+		if err := os.MkdirAll(state, 0o755); err != nil {
+			phase.Done(false, firstLine(err.Error()))
+			return err
+		}
+		mounts[state] = r.spec.StateDir
 	}
 	// With a database the agent gets its own, restored from the last graded
 	// version's data, so its migrations meet real data. It never sees the
@@ -695,7 +717,7 @@ func (r *runner) agent(ctx context.Context, it *status.Item, v suite.Version, ro
 		return err
 	}
 	if r.spec.StateDir != "" {
-		if err := sandbox.Chown(ctx, r.langImage, r.stateDir()); err != nil {
+		if err := sandbox.Chown(ctx, r.langImage, state); err != nil {
 			return err
 		}
 	}
@@ -707,32 +729,47 @@ func (r *runner) agent(ctx context.Context, it *status.Item, v suite.Version, ro
 	return nil
 }
 
-// stateDir holds the harness's own state (sessions, memory) for the run.
-func (r *runner) stateDir() string { return filepath.Join(r.cfg.Out, "agent-state") }
+// stateDir holds the harness's own state (sessions, memory) for the turn.
+// With StateKept it is one folder for the whole run. Otherwise every
+// session has its own, named after the turn it starts with, so a new
+// session finds it empty and the results keep them all.
+func (r *runner) stateDir(v suite.Version, round int) string {
+	dir := filepath.Join(r.cfg.Out, "agent-state")
+	if r.cfg.State == StateKept {
+		return dir
+	}
+	switch r.cfg.Session {
+	case SessionTurn:
+		return filepath.Join(dir, fmt.Sprintf("%s-r%d", v, round))
+	case SessionVersion:
+		return filepath.Join(dir, v.String())
+	case SessionMajor:
+		return filepath.Join(dir, fmt.Sprintf("%d.0.0", v.Major))
+	}
+	return filepath.Join(dir, "run")
+}
 
-// resume says whether this turn continues the previous session. The
-// harness's state folder (settings, its own memory files) is kept either
-// way; only the conversation starts over.
+// resume says whether this turn continues the previous session.
 func (r *runner) resume(v suite.Version, round int) bool {
 	switch r.cfg.Session {
 	case SessionTurn:
 		return false
 	case SessionVersion:
-		return round > 0 && r.hasState()
+		return round > 0 && r.hasState(v, round)
 	case SessionMajor:
 		if round == 0 && v.Minor == 0 && v.Patch == 0 {
 			return false
 		}
 	}
-	return r.hasState()
+	return r.hasState(v, round)
 }
 
 // hasState reports whether an earlier turn left harness state to continue.
-func (r *runner) hasState() bool {
+func (r *runner) hasState(v suite.Version, round int) bool {
 	if r.spec.StateDir == "" {
 		return false
 	}
-	entries, err := os.ReadDir(r.stateDir())
+	entries, err := os.ReadDir(r.stateDir(v, round))
 	return err == nil && len(entries) > 0
 }
 
@@ -1046,4 +1083,25 @@ func modelUse(by map[string]float64) []results.ModelUse {
 		return out[i].Model < out[j].Model
 	})
 	return out
+}
+
+// snapshotBefore is the database snapshot a run left in dir for the spec
+// version just before v, from that version's last round; "" when v is the
+// first version or there is none.
+func snapshotBefore(specs, dir string, v suite.Version) string {
+	earlier, err := specVersions(specs, suite.Version{}, v)
+	if err != nil || len(earlier) < 2 {
+		return ""
+	}
+	prev := earlier[len(earlier)-2]
+	found, _ := filepath.Glob(filepath.Join(dir, prev.String()+"-r*.tar.gz"))
+	best, bestRound := "", -1
+	for _, f := range found {
+		var round int
+		name := strings.TrimSuffix(filepath.Base(f), ".tar.gz")
+		if _, err := fmt.Sscanf(strings.TrimPrefix(name, prev.String()+"-r"), "%d", &round); err == nil && round > bestRound {
+			best, bestRound = f, round
+		}
+	}
+	return best
 }

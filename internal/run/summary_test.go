@@ -130,7 +130,7 @@ func TestResumeBySession(t *testing.T) {
 		{SessionTurn, "1.1.0", 0, false},
 		{SessionTurn, "1.1.0", 1, false},
 	} {
-		r := &runner{cfg: Config{Out: out, Session: c.session}}
+		r := &runner{cfg: Config{Out: out, Session: c.session, State: StateKept}}
 		r.spec.StateDir = "/psts-state"
 		if got := r.resume(suite.MustVersion(c.version), c.round); got != c.want {
 			t.Errorf("%s %s round %d: resume %v, want %v", c.session, c.version, c.round, got, c.want)
@@ -140,6 +140,43 @@ func TestResumeBySession(t *testing.T) {
 	empty.spec.StateDir = "/psts-state"
 	if empty.resume(suite.MustVersion("1.1.0"), 1) {
 		t.Error("nothing to resume before the first turn")
+	}
+}
+
+// With fresh state every session has its own folder, so a new session
+// starts with nothing and a fix round finds its version's session.
+func TestStateDirBySession(t *testing.T) {
+	out := t.TempDir()
+	dir := func(state, session, version string, round int) string {
+		r := &runner{cfg: Config{Out: out, Session: session, State: state}}
+		rel, _ := filepath.Rel(out, r.stateDir(suite.MustVersion(version), round))
+		return rel
+	}
+	for _, c := range []struct {
+		state, session, version string
+		round                   int
+		want                    string
+	}{
+		{StateKept, SessionVersion, "2.1.0", 1, "agent-state"},
+		{StateFresh, SessionVersion, "2.1.0", 0, "agent-state/2.1.0"},
+		{StateFresh, SessionVersion, "2.1.0", 2, "agent-state/2.1.0"},
+		{StateFresh, SessionMajor, "2.1.0", 0, "agent-state/2.0.0"},
+		{StateFresh, SessionRun, "2.1.0", 0, "agent-state/run"},
+		{StateFresh, SessionTurn, "2.1.0", 1, "agent-state/2.1.0-r1"},
+	} {
+		if got := dir(c.state, c.session, c.version, c.round); got != c.want {
+			t.Errorf("%s %s %s round %d: %s, want %s", c.state, c.session, c.version, c.round, got, c.want)
+		}
+	}
+	r := &runner{cfg: Config{Out: out, Session: SessionVersion, State: StateFresh}}
+	r.spec.StateDir = "/psts-state"
+	os.MkdirAll(filepath.Join(out, "agent-state", "1.0.0"), 0o755)
+	os.WriteFile(filepath.Join(out, "agent-state", "1.0.0", "session"), []byte("x"), 0o644)
+	if r.resume(suite.MustVersion("1.1.0"), 0) || r.resume(suite.MustVersion("1.1.0"), 1) {
+		t.Error("1.1.0 must not continue 1.0.0's session, nor a session it never had")
+	}
+	if !r.resume(suite.MustVersion("1.0.0"), 1) {
+		t.Error("a fix round at 1.0.0 continues 1.0.0's session")
 	}
 }
 

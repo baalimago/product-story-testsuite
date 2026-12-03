@@ -6,13 +6,14 @@ finally gone.
 ## Added
 
 - Reservations: `GET`/`POST /reservations`, `GET`/`DELETE
-  /reservations/{reservation_id}`. A reservation books one animal into one
-  cage for a range of nights, and every placement rule must hold on every
+  /reservations/{reservation_id}`. A reservation books one animal (`dog_id`
+  or `cat_id`, exactly one of them) into one cage for a range of nights, and every placement rule must hold on every
   night of it.
-- Heat periods: `GET`/`POST /animals/{animal_id}/heat-periods`,
-  `DELETE /animals/{animal_id}/heat-periods/{heat_period_id}`.
+- Heat periods: `GET`/`POST /dogs/{dog_id}/heat-periods`,
+  `DELETE /dogs/{dog_id}/heat-periods/{heat_period_id}`.
 - `date` query parameter on `GET /rooms`, `GET /rooms/{room_id}` and
-  `GET /animals/{animal_id}/location`.
+  `GET /dogs/{dog_id}/location` and `GET /cats/{cat_id}/location`.
+- `GET /reservations` filters by `dog_id`, `cat_id`, `room_id` and `date`.
 - Owners can read their own animals' reservations with their login.
 
 ## Changed
@@ -28,7 +29,7 @@ finally gone.
 
 - `/v1`.
 - Check-in, check-out, move and visit history.
-- `PUT /animals/{animal_id}/heat`.
+- `PUT /dogs/{dog_id}/heat`.
 - `checked_in` on animals and the `present` filter.
 
 ## Upgrading

@@ -29,6 +29,10 @@ func groupKey(r results.Run) string {
 	if r.Session != "" {
 		parts = append(parts, "session per "+r.Session)
 	}
+	// So are runs whose sessions start with and without the harness's state.
+	if r.State != "" {
+		parts = append(parts, r.State+" harness state")
+	}
 	return strings.Join(parts, " · ")
 }
 

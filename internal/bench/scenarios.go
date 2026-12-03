@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"net/url"
 	"strings"
@@ -63,7 +64,7 @@ func lookup(w *world, rng *rand.Rand) op {
 		}
 		return op{method: "GET", path: w.animals + "?" + q.Encode(), ok: ok200, after: w.listCursor}
 	case x < 80:
-		return op{method: "GET", path: w.animalPath(pick(rng, w.seeded).id), ok: ok200}
+		return op{method: "GET", path: w.animalPath(pick(rng, w.seeded)), ok: ok200}
 	default:
 		return w.churnOp(rng, "")
 	}
@@ -79,7 +80,7 @@ func roomsOp(w *world, rng *rand.Rand) op {
 		return op{method: "GET", path: "/rooms/" + pick(rng, w.rooms) + date, ok: ok200}
 	case x < 80:
 		// Not being anywhere is an answer too: 404 (1.x) or 409 (2.0.0 on).
-		return op{method: "GET", path: w.animalPath(pick(rng, w.churn).id) + "/location" + date, ok: []int{200, 404, 409}}
+		return op{method: "GET", path: w.animalPath(pick(rng, w.churn)) + "/location" + date, ok: []int{200, 404, 409}}
 	default:
 		return w.churnOp(rng, "")
 	}
@@ -93,11 +94,14 @@ func placement(w *world, rng *rand.Rand) op {
 	case x < 50:
 		return w.churnOp(rng, pick(rng, w.rooms))
 	case x < 75:
-		q := url.Values{"species": {"cat"}, "dog_friendly": {"true"}, "limit": {"20"}}
+		species, q := "cat", url.Values{"dog_friendly": {"true"}, "limit": {"20"}}
 		if rng.IntN(2) == 0 {
-			q = url.Values{"species": {"dog"}, "cat_friendly": {"true"}, "limit": {"20"}}
+			species, q = "dog", url.Values{"cat_friendly": {"true"}, "limit": {"20"}}
 		}
-		return op{method: "GET", path: "/animals?" + q.Encode(), ok: ok200}
+		if w.unified() {
+			q.Set("species", species)
+		}
+		return op{method: "GET", path: w.register(species) + "?" + q.Encode(), ok: ok200}
 	default:
 		return op{method: "GET", path: "/rooms/" + pick(rng, w.rooms) + w.dateQuery(rng), ok: ok200}
 	}
@@ -107,7 +111,7 @@ func placement(w *world, rng *rand.Rand) op {
 func reservations(w *world, rng *rand.Rand) op {
 	switch x := rng.IntN(100); {
 	case x < 50:
-		return op{method: "POST", path: "/reservations", body: w.booking(rng, pick(rng, w.ready).id, rng.IntN(2) == 0), ok: okCreate}
+		return op{method: "POST", path: "/reservations", body: w.booking(rng, pick(rng, w.ready), rng.IntN(2) == 0), ok: okCreate}
 	case x < 75:
 		q := url.Values{"date": {date(w.night(rng))}, "room_id": {pick(rng, w.rooms)}, "limit": {"20"}}
 		return op{method: "GET", path: "/reservations?" + q.Encode(), ok: ok200}
@@ -140,7 +144,7 @@ func reports(w *world, rng *rand.Rand) op {
 func (w *world) churnOp(rng *rand.Rand, room string) op {
 	a := w.grab(rng)
 	if a == nil {
-		return op{method: "GET", path: w.animalPath(pick(rng, w.seeded).id), ok: ok200}
+		return op{method: "GET", path: w.animalPath(pick(rng, w.seeded)), ok: ok200}
 	}
 	release := func(fn func(int, []byte)) func(int, []byte) {
 		return func(status int, body []byte) {
@@ -156,7 +160,7 @@ func (w *world) churnOp(rng *rand.Rand, room string) op {
 			id := a.booking
 			return op{method: "DELETE", path: "/reservations/" + id, ok: []int{204, 404}, after: release(func(int, []byte) { a.booking = "" })}
 		}
-		body := w.booking(rng, a.id, false)
+		body := w.booking(rng, a, false)
 		if room != "" {
 			body["room_id"] = room
 		}
@@ -167,14 +171,14 @@ func (w *world) churnOp(rng *rand.Rand, room string) op {
 		})}
 	}
 	if a.in {
-		return op{method: "POST", path: w.animalPath(a.id) + "/check-out", ok: []int{200, 409}, after: release(func(int, []byte) { a.in = false })}
+		return op{method: "POST", path: w.animalPath(a) + "/check-out", ok: []int{200, 409}, after: release(func(int, []byte) { a.in = false })}
 	}
 	var body any
 	if room != "" {
 		body = map[string]any{"room_id": room}
 	}
 	// 409: no cage free, a room rule, or (rarely) already in.
-	return op{method: "POST", path: w.animalPath(a.id) + "/check-in", body: body, ok: okCreate, after: release(func(status int, b []byte) {
+	return op{method: "POST", path: w.animalPath(a) + "/check-in", body: body, ok: okCreate, after: release(func(status int, b []byte) {
 		a.in = status == 201 || status == 409 && strings.Contains(string(b), "already_checked_in")
 	})}
 }
@@ -206,9 +210,9 @@ func (w *world) dateQuery(rng *rand.Rand) string {
 	return "?date=" + date(w.night(rng))
 }
 
-func (w *world) booking(rng *rand.Rand, animal string, inRoom bool) map[string]any {
+func (w *world) booking(rng *rand.Rand, a *animal, inRoom bool) map[string]any {
 	start := w.night(rng)
-	b := map[string]any{"animal_id": animal, "start_date": date(start), "end_date": date(start.AddDate(0, 0, 1+rng.IntN(30)))}
+	b := map[string]any{w.refKey(a): a.id, "start_date": date(start), "end_date": date(start.AddDate(0, 0, 1+rng.IntN(30)))}
 	if inRoom {
 		b["room_id"] = pick(rng, w.rooms)
 	}
@@ -258,8 +262,13 @@ func (w *world) seed(ctx context.Context, progress func(Progress)) error {
 	// A household of a few animals per owner, with phone numbers of this
 	// seed's own.
 	tag := time.Now().UnixNano() % 100_000
+	// From 2.3.0 an owner has a list of numbers; the bench owners have one.
 	owner := func(i int) map[string]any {
-		return map[string]any{"name": fmt.Sprintf("Bench Owner %d", i), "phone": fmt.Sprintf("+358 41 %05d %04d", tag, i)}
+		ph := fmt.Sprintf("+358 41 %05d %04d", tag, i)
+		if w.v.AtLeast("2.3.0") {
+			return map[string]any{"name": fmt.Sprintf("Bench Owner %d", i), "phones": []any{ph}}
+		}
+		return map[string]any{"name": fmt.Sprintf("Bench Owner %d", i), "phone": ph}
 	}
 
 	// Rooms first, so check-ins have somewhere to go.
@@ -272,6 +281,9 @@ func (w *world) seed(ctx context.Context, progress func(Progress)) error {
 				c := map[string]any{"size": pick(rng, sizes)}
 				if w.v.AtLeast("2.0.0") {
 					c["species"] = []string{"any", "any", "dog", "cat"}[i%4]
+					if w.v.AtLeast("4.0.0") && i%4 == 1 {
+						c["closed"] = true
+					}
 				}
 				cages = append(cages, c)
 			}
@@ -309,11 +321,23 @@ func (w *world) seed(ctx context.Context, progress func(Progress)) error {
 		if w.v.AtLeast("2.0.0") && rng.IntN(10) < 3 {
 			j.species = "cat"
 		}
-		if w.v.AtLeast("2.0.0") {
+		// Drawn at every version, so the rest of the seed doesn't shift at 4.0.0.
+		if bird := rng.IntN(10) == 0; bird && w.v.AtLeast("4.0.0") {
+			j.species = "bird"
+			delete(in, "neutered")
+			in["flightless"] = i%2 == 0
+		}
+		if w.unified() {
 			in["species"] = j.species
 		}
 		if w.v.AtLeast("1.1.1") {
-			in["weight_kg"] = float64(2+rng.IntN(430)) / 10
+			kg := float64(2+rng.IntN(430)) / 10
+			if j.species != "dog" && w.v.AtLeast("2.1.0") {
+				// From 2.1.0 cats, and later birds, are weighed in grams.
+				in["weight_g"] = int(math.Round(kg * 1000))
+			} else {
+				in["weight_kg"] = kg
+			}
 		}
 		intactFemaleDog := j.species == "dog" && in["sex"] == "female" && in["neutered"] == false
 		if intactFemaleDog && rng.IntN(5) == 0 {
@@ -337,9 +361,9 @@ func (w *world) seed(ctx context.Context, progress func(Progress)) error {
 	if w.v.AtLeast("1.5.0") {
 		// An import doesn't return ids, so the animals are listed back
 		// through their owners and matched by name.
-		lines := make([]string, len(jobs))
+		lines := make([]line, len(jobs))
 		for i := range jobs {
-			lines[i] = mustJSON(jobs[i].in)
+			lines[i] = line{species: jobs[i].species, json: mustJSON(jobs[i].in)}
 		}
 		ids, err := w.importAll(ctx, call, report, lines, owner)
 		if err != nil {
@@ -354,7 +378,7 @@ func (w *world) seed(ctx context.Context, progress func(Progress)) error {
 		j := jobs[i]
 		a := w.seeded[i]
 		if a == nil {
-			body, err := call(op{method: "POST", path: w.animals, body: j.in, ok: []int{201}})
+			body, err := call(op{method: "POST", path: w.register(j.species), body: j.in, ok: []int{201}})
 			if err != nil {
 				return err
 			}
@@ -366,9 +390,12 @@ func (w *world) seed(ctx context.Context, progress func(Progress)) error {
 			if j.species == "cat" {
 				types = []string{"rabies", "fvrcp"}
 			}
+			if j.species == "bird" {
+				types = []string{"polyomavirus"}
+			}
 			for _, t := range types {
 				v := map[string]any{"type": t, "administered_on": "2020-01-01", "expires_on": "2099-01-01"}
-				if _, err := call(op{method: "POST", path: w.animalPath(a.id) + "/vaccinations", body: v, ok: []int{201}}); err != nil {
+				if _, err := call(op{method: "POST", path: w.animalPath(a) + "/vaccinations", body: v, ok: []int{201}}); err != nil {
 					return err
 				}
 			}
@@ -378,7 +405,7 @@ func (w *world) seed(ctx context.Context, progress func(Progress)) error {
 			for k := range 3 {
 				s := stayFrom.AddDate(0, 0, k*365+r.IntN(300))
 				p := map[string]any{"start_date": date(s), "end_date": date(s.AddDate(0, 0, 7+r.IntN(14)))}
-				if _, err := call(op{method: "POST", path: w.animalPath(a.id) + "/heat-periods", body: p, ok: []int{201}}); err != nil {
+				if _, err := call(op{method: "POST", path: w.animalPath(a) + "/heat-periods", body: p, ok: []int{201}}); err != nil {
 					return err
 				}
 			}
@@ -406,7 +433,7 @@ func (w *world) seed(ctx context.Context, progress func(Progress)) error {
 		n := w.cfg.Animals * 2
 		bookings := make([]map[string]any, n)
 		for i := range bookings {
-			bookings[i] = w.booking(rng, pick(rng, w.ready[len(w.churn):]).id, rng.IntN(2) == 0)
+			bookings[i] = w.booking(rng, pick(rng, w.ready[len(w.churn):]), rng.IntN(2) == 0)
 		}
 		if err := parallel(ctx, n, report, func(i int) error {
 			_, err := call(op{method: "POST", path: "/reservations", body: bookings[i], ok: okCreate})
@@ -420,30 +447,50 @@ func (w *world) seed(ctx context.Context, progress func(Progress)) error {
 	return nil
 }
 
+// line is one animal of an import.
+type line struct{ species, json string }
+
 // importLimit is the most lines one import takes.
 const importLimit = 10_000
 
 // importAll imports the lines in batches and returns the new animals' ids in
 // line order. Line i is "Bench i" of owner(i / perOwner); the ids are listed
 // back owner by owner.
-func (w *world) importAll(ctx context.Context, call func(op) ([]byte, error), tick func(), lines []string, owner func(int) map[string]any) ([]string, error) {
-	for i := 0; i < len(lines); i += importLimit {
-		chunk := lines[i:min(i+importLimit, len(lines))]
-		body, err := call(op{method: "POST", path: w.animals + "/import", raw: strings.Join(chunk, "\n") + "\n", ctype: "application/x-ndjson", ok: []int{200}})
-		if err != nil {
-			return nil, err
+func (w *world) importAll(ctx context.Context, call func(op) ([]byte, error), tick func(), lines []line, owner func(int) map[string]any) ([]string, error) {
+	// One import per register: a species has its own before 5.0.0.
+	var registers []string
+	by := map[string][]string{}
+	for _, l := range lines {
+		r := w.register(l.species)
+		if _, ok := by[r]; !ok {
+			registers = append(registers, r)
 		}
-		var res struct {
-			Imported int `json:"imported"`
-		}
-		if json.Unmarshal(body, &res) != nil || res.Imported != len(chunk) {
-			return nil, fmt.Errorf("import: %d of %d lines imported: %.300s", res.Imported, len(chunk), body)
+		by[r] = append(by[r], l.json)
+	}
+	for _, r := range registers {
+		all := by[r]
+		for i := 0; i < len(all); i += importLimit {
+			chunk := all[i:min(i+importLimit, len(all))]
+			body, err := call(op{method: "POST", path: r + "/import", raw: strings.Join(chunk, "\n") + "\n", ctype: "application/x-ndjson", ok: []int{200}})
+			if err != nil {
+				return nil, err
+			}
+			var res struct {
+				Imported int `json:"imported"`
+			}
+			if json.Unmarshal(body, &res) != nil || res.Imported != len(chunk) {
+				return nil, fmt.Errorf("import: %d of %d lines imported: %.300s", res.Imported, len(chunk), body)
+			}
 		}
 	}
 	ids := make([]string, len(lines))
 	var found atomic.Int64
 	err := parallel(ctx, (len(lines)+perOwner-1)/perOwner, tick, func(o int) error {
-		ph := fmt.Sprint(owner(o)["phone"])
+		rec := owner(o)
+		ph := fmt.Sprint(rec["phone"])
+		if list, ok := rec["phones"].([]any); ok {
+			ph = fmt.Sprint(list[0])
+		}
 		body, err := call(op{method: "GET", path: "/owners?" + url.Values{"phone": {ph}}.Encode(), ok: []int{200}})
 		if err != nil {
 			return err
@@ -456,13 +503,13 @@ func (w *world) importAll(ctx context.Context, call func(op) ([]byte, error), ti
 		if json.Unmarshal(body, &owners) != nil || len(owners.Items) != 1 {
 			return fmt.Errorf("GET /owners?phone=%s: want the one bench owner with that phone: %.200s", ph, body)
 		}
-		cursor := ""
+		cursor, list := "", 0
 		for {
 			q := url.Values{"limit": {"100"}}
 			if cursor != "" {
 				q.Set("cursor", cursor)
 			}
-			body, err := call(op{method: "GET", path: "/owners/" + owners.Items[0].ID + w.animals + "?" + q.Encode(), ok: []int{200}})
+			body, err := call(op{method: "GET", path: "/owners/" + owners.Items[0].ID + registers[list] + "?" + q.Encode(), ok: []int{200}})
 			if err != nil {
 				return err
 			}
@@ -486,10 +533,13 @@ func (w *world) importAll(ctx context.Context, call func(op) ([]byte, error), ti
 				}
 				ids[i] = it.ID
 			}
-			if page.Next == nil || *page.Next == "" {
+			if page.Next != nil && *page.Next != "" {
+				cursor = *page.Next
+				continue
+			}
+			if cursor, list = "", list+1; list == len(registers) {
 				return nil
 			}
-			cursor = *page.Next
 		}
 	})
 	if err != nil {

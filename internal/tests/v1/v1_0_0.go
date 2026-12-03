@@ -40,7 +40,9 @@ func init() {
 				t.True(r, "created_at and updated_at are RFC 3339 timestamps", ok1 && ok2, "two RFC 3339 timestamps",
 					"created_at="+show(d["created_at"])+", updated_at="+show(d["updated_at"]))
 				if ok1 && ok2 {
-					t.True(r, "a new dog has updated_at equal to created_at", ca.Equal(ua), show(d["created_at"]), show(d["updated_at"]))
+					// Not "equal": a service that reads the clock twice differs by a
+					// microsecond now and then, and the test would fail by chance.
+					t.True(r, "a new dog's updated_at is not before its created_at", !ua.Before(ca), ">= "+show(d["created_at"]), show(d["updated_at"]))
 				}
 			},
 		},

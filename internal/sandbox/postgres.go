@@ -90,15 +90,24 @@ func StartPostgres(ctx context.Context, network, snapshot string, limits Limits)
 			return nil, fmt.Errorf("restore database snapshot %s: %w\n%s", snapshot, err, tail(out, 10))
 		}
 	}
+	// jit=off: with it on, the planner compiles any query it prices above
+	// jit_above_cost on every execution, which costs tens of milliseconds
+	// and decided the speed gate for reasonable queries.
+	cmd := []string{
+		"postgres", "-c", "fsync=off", "-c", "synchronous_commit=off",
+		"-c", "full_page_writes=off", "-c", "max_connections=200", "-c", "jit=off",
+	}
+	// For experiments: more server settings, "name=value" separated by
+	// spaces. A setting given twice takes its last value.
+	for _, s := range strings.Fields(os.Getenv("PSTS_PG_SETTINGS")) {
+		cmd = append(cmd, "-c", s)
+	}
 	c, err := Run(ctx, RunOpts{
 		Image: PostgresImage, Workspace: emptyDir(), Mounts: map[string]string{vol: pgData},
 		Env: map[string]string{
 			"POSTGRES_USER": pgUser, "POSTGRES_PASSWORD": pgPassword, "POSTGRES_DB": pgDB,
 		},
-		Cmd: []string{
-			"postgres", "-c", "fsync=off", "-c", "synchronous_commit=off",
-			"-c", "full_page_writes=off", "-c", "max_connections=200",
-		},
+		Cmd:  cmd,
 		CPUs: limits.CPUs, Memory: limits.Memory,
 		Networks: map[string]string{network: pgAlias},
 	})
@@ -150,6 +159,16 @@ func (p *Postgres) Keep(ctx context.Context) error {
 		return fmt.Errorf("copy database aside: %w\n%s", err, tail(out, 10))
 	}
 	p.kept = true
+	return nil
+}
+
+// Analyze refreshes the planner's statistics for every table. After a bulk
+// load the server would do it by itself within a minute or so; doing it at
+// a fixed moment keeps that timing from deciding the query plans.
+func (p *Postgres) Analyze(ctx context.Context) error {
+	if out, err := docker(ctx, "exec", p.ID, "psql", "-q", "-v", "ON_ERROR_STOP=1", "-U", pgUser, "-d", pgDB, "-c", "ANALYZE"); err != nil {
+		return fmt.Errorf("analyze database: %w\n%s", err, tail(out, 10))
+	}
 	return nil
 }
 

@@ -109,7 +109,7 @@ func init() {
 				t.Equal(r, "the owner sees their own reservation only", []string{fmt.Sprint(own["id"])}, got)
 				t.Status(t.DoWith("GET", reservationPath(own["id"]), nil, bearer(tok)), 200)
 				t.Error(t.DoWith("GET", reservationPath(other["id"]), nil, bearer(tok)), 404, "not_found")
-				t.Error(t.DoWith("POST", "/reservations", nights(0, 1).body(mine[1]["id"], nil), bearer(tok)), 403, "forbidden")
+				t.Error(t.DoWith("POST", "/reservations", nights(0, 1).body(t, mine[1]["id"], nil), bearer(tok)), 403, "forbidden")
 				t.Error(t.DoWith("DELETE", reservationPath(own["id"]), nil, bearer(tok)), 403, "forbidden")
 			},
 		},

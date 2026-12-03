@@ -13,29 +13,53 @@ import (
 	"github.com/baalimago/product-story-testsuite/internal/suite"
 )
 
-// workspace is the agent's git repository. Every step is committed, so the
-// history shows what the agent did for each version and round.
-type workspace struct{ dir string }
+// HistoryDir is the folder, beside a run's workspace, that holds psts's
+// own record of it as a git repository.
+const HistoryDir = "history.git"
+
+// workspace is the agent's working folder. psts commits every step to its
+// own repository beside it (HistoryDir), so the history shows what the
+// agent did for each version and round. The agent never sees that
+// repository: whether it uses version control in its workspace is its own
+// choice, and a .git folder it makes there is left alone and not recorded.
+type workspace struct{ dir, history string }
 
 func newWorkspace(ctx context.Context, dir string) (*workspace, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	w := &workspace{dir: dir}
+	w := &workspace{dir: dir, history: filepath.Join(filepath.Dir(dir), HistoryDir)}
 	if err := w.git(ctx, "init", "-q", "-b", "main"); err != nil {
 		return nil, err
 	}
 	return w, nil
 }
 
-func (w *workspace) git(ctx context.Context, args ...string) error {
-	args = append([]string{"-c", "user.name=psts", "-c", "user.email=psts@localhost", "-c", "commit.gpgsign=false"}, args...)
+// cmd is a git command on psts's repository, with the workspace as its
+// work tree.
+func (w *workspace) cmd(ctx context.Context, args ...string) *exec.Cmd {
+	args = append([]string{"--git-dir=" + w.history, "--work-tree=" + w.dir}, args...)
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = w.dir
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("git %s: %w\n%s", strings.Join(args[6:], " "), err, out)
+	return cmd
+}
+
+func (w *workspace) git(ctx context.Context, args ...string) error {
+	cfg := []string{"-c", "user.name=psts", "-c", "user.email=psts@localhost", "-c", "commit.gpgsign=false"}
+	if out, err := w.cmd(ctx, append(cfg, args...)...).CombinedOutput(); err != nil {
+		return fmt.Errorf("git %s: %w\n%s", strings.Join(args, " "), err, out)
 	}
 	return nil
+}
+
+// historyArgs are the git arguments that select the record of the run
+// whose workspace is ws: psts's repository beside it, or, for a run made
+// before the two were separate, the workspace itself.
+func historyArgs(ws string) []string {
+	if h := filepath.Join(filepath.Dir(ws), HistoryDir); isDir(h) {
+		return []string{"--git-dir=" + h}
+	}
+	return []string{"-C", ws}
 }
 
 // commit records everything in the workspace; nothing to commit is fine.
@@ -54,13 +78,20 @@ func (w *workspace) restore(ctx context.Context, from, tag string) error {
 		return err
 	}
 	for _, e := range entries {
-		if e.Name() != ".git" {
-			if err := os.RemoveAll(filepath.Join(w.dir, e.Name())); err != nil {
-				return err
-			}
+		if err := os.RemoveAll(filepath.Join(w.dir, e.Name())); err != nil {
+			return err
 		}
 	}
-	archive := exec.CommandContext(ctx, "git", "-C", from, "archive", "--format=tar", tag)
+	// A reference implementation is kept as one plain directory per version,
+	// versions/<version>, beside where a run's workspace would be.
+	if dir := filepath.Join(filepath.Dir(from), "versions", tag); isDir(dir) {
+		out, err := exec.CommandContext(ctx, "cp", "-a", dir+"/.", w.dir).CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("copy %s: %w\n%s", dir, err, out)
+		}
+		return nil
+	}
+	archive := exec.CommandContext(ctx, "git", append(historyArgs(from), "archive", "--format=tar", tag)...)
 	untar := exec.CommandContext(ctx, "tar", "-x", "-C", w.dir)
 	var errs bytes.Buffer
 	archive.Stderr, untar.Stderr = &errs, &errs
@@ -84,9 +115,7 @@ func (w *workspace) restore(ctx context.Context, from, tag string) error {
 
 // tree identifies the committed content, whatever the commit.
 func (w *workspace) tree(ctx context.Context) string {
-	cmd := exec.CommandContext(ctx, "git", "rev-parse", "HEAD^{tree}")
-	cmd.Dir = w.dir
-	out, _ := cmd.Output()
+	out, _ := w.cmd(ctx, "rev-parse", "HEAD^{tree}").Output()
 	return strings.TrimSpace(string(out))
 }
 
@@ -139,9 +168,7 @@ func specVersions(specs string, from, to suite.Version) ([]suite.Version, error)
 // stats counts the tracked files of the committed workspace, their lines
 // (text files only) and bytes: the size of what the agent wrote.
 func (w *workspace) stats(ctx context.Context) (files, lines, size int64) {
-	cmd := exec.CommandContext(ctx, "git", "ls-files", "-z")
-	cmd.Dir = w.dir
-	out, err := cmd.Output()
+	out, err := w.cmd(ctx, "ls-files", "-z").Output()
 	if err != nil {
 		return 0, 0, 0
 	}
@@ -160,4 +187,9 @@ func (w *workspace) stats(ctx context.Context) (files, lines, size int64) {
 		}
 	}
 	return files, lines, size
+}
+
+func isDir(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.IsDir()
 }

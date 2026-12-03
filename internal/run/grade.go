@@ -300,7 +300,11 @@ func (r *runner) slowReport(v suite.Version, rows []results.Bench, seed bench.Se
 	if len(rows) == 0 {
 		fmt.Fprintf(&b, "Loading stopped after %d requests and %.1fs, with %d animals, %d rooms and %d reservations in.\n", seed.Requests, seed.Seconds, seed.Animals, seed.Rooms, seed.Reservations)
 	} else {
-		fmt.Fprintf(&b, "That took %d requests and %.1fs.\n", seed.Requests, seed.Seconds)
+		fmt.Fprintf(&b, "That took %d requests and %.1fs.", seed.Requests, seed.Seconds)
+		if r.cfg.DB {
+			b.WriteString(" The database's statistics were then refreshed (`ANALYZE`); it runs with `jit=off`.")
+		}
+		b.WriteString("\n")
 		fmt.Fprintf(&b, "\n**The load.** Each scenario below then ran at %d requests per second for %s after a %s warm-up, and a scenario over the limit ran once more. A request without a response within %s counts as timed out, and at most %g%% of a scenario's requests may time out.\n",
 			c.Rate, c.Duration, c.Warmup, c.Timeout, c.MaxTimeoutPct)
 		b.WriteString("\n| Scenario | What it does | Requests | Timed out | p50 | p99 |\n|---|---|---|---|---|---|\n")
@@ -448,6 +452,11 @@ func (r *runner) bench(ctx context.Context, it *status.Item, v suite.Version, sv
 			u := db.Usage()
 			return u.CPU, u.Mem
 		}
+	}
+	// Statistics are refreshed once the data is in, so every benchmark is
+	// planned on the same knowledge, not on when autovacuum got to it.
+	if err == nil && seeded != nil && db != nil {
+		err = db.Analyze(ctx)
 	}
 	if err == nil {
 		rows, err = seeded.Measure(ctx, plan, usage)

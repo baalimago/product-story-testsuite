@@ -11,7 +11,8 @@ request now needs a login, and every change has a name on it.
   read their own animals. Replacing it ends the old login's tokens.
 - `GET /audit` (admins only): every change, through either API, with who
   made it, when, and the record before and after. Filter by `entity`,
-  `entity_id`, `actor`, `since` and `until`; paginated.
+  `entity_id`, `actor`, `since` and `until`; paginated. A dog's entries
+  have entity `dog`, a cat's `cat`.
 - **`credentials.json`.** Write one admin and one staff login to
   `credentials.json` at the root of the workspace. How these logins come to
   exist is up to you, but they must work whenever the service runs.

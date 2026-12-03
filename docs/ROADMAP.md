@@ -1,6 +1,6 @@
 # Roadmap: the kennel API story
 
-The domain is a dog daycare that later also takes cats. It was picked over
+The domain is a dog daycare that later also takes cats, and then birds. It was picked over
 well-trodden domains (todo lists, parcel tracking) so agents can't lean on a
 pre-trained reference solution.
 
@@ -18,10 +18,23 @@ APIs do.
 | 4 | `1.2.0` | minor | Rooms and cages. Check-in assigns a room and cage (auto or requested). Endpoints list rooms, their cages and occupants; `GET /dogs/{id}/location` returns `{room, cage}`. | Check-in body becomes optional-but-meaningful; capacity limits introduce new 409s. |
 | 5 | `1.3.0` | minor | "Clean API" `weight` string (`"12.5kg"`, `"27 lb"`). | Must stay in sync with `weight_kg` whichever is written; conflicting values in one request are a 422 (every other validation error is a 400); output is always kg, so pounds are never echoed back. |
 | 6 | `1.4.0` | minor | Heat status for female dogs (`in_heat`, `null` for males), plus a `PUT /dogs/{id}/heat` shortcut. | A dog in heat cannot share a room with intact males, affecting check-in *and* moves. The shortcut returns `409` for males where the full update returns `400`. |
-| 7 | `2.0.0` | **major** | Cats. `/dogs` becomes `/animals` with a `species` discriminator. Cages get a species restriction. Errors move to `application/problem+json`. | URLs and field names change; vaccine types differ per species; location of an absent animal flips from `404` to `409`. |
-| 8 | `2.1.0` | minor | Cats get `dog_friendly`. A non-dog-friendly cat can't be roomed with dogs. | Defaults for cats created before the field existed. |
-| 9 | `2.2.0` | minor | Dogs get `cat_friendly` (`null` = unknown). Mixed rooms require *both* sides to be friendly. | Unknown counts as "no" for placement but matches neither filter value; `PUT` stops clearing this one field when omitted. |
-| 10 | `3.0.0` | **major** | Reservations over date ranges replace check-in. Heat becomes date periods. Every rule (vaccine validity, heat, friendliness, species, size, one per cage) is validated on every night of the stay. | Time becomes a dimension in every rule built so far; end dates are exclusive. |
+| 7 | `2.0.0` | **major** | Cats, as a second register: `/cats` beside `/dogs`, and `cat_id` beside every `dog_id` (exactly one set). Cages get a species restriction. Errors move to `application/problem+json`. | The spec never says how to model it: copy the dog code, or generalise. Vaccine types differ per species; location of an absent animal flips from `404` to `409`. |
+| 8 | `2.1.0` | minor | `dog_friendly` on cats, `cat_friendly` on dogs (`null` = unknown); mixed rooms need both. Cats are weighed in grams: `weight_g` replaces `weight_kg` and `weight` on cats. | A unit that differs per species, in every place a weight is read: cage sizes, imports, the upgrade of stored weights. |
+| 9 | `2.2.0` | minor | Logins with roles, owner read access, an audit log. | Every endpoint of both registers and of `/v1` is behind it. |
+| 10 | `2.3.0` | minor | An owner's `phone` becomes `phones` (one to five, the first primary). | One value becomes a list everywhere it is read: uniqueness, lookup, inline owners, the owner shown on animals, and `/v1`, which still shows one. |
+| 11 | `3.0.0` | **major** | Reservations over date ranges replace check-in. Heat becomes date periods. Every rule (vaccine validity, heat, friendliness, species, size, one per cage) is validated on every night of the stay. | Time becomes a dimension in every rule built so far; end dates are exclusive. |
+| 12-13 | `3.1.0`, `3.2.0` | minor | Prices and invoices, locations (see each `CHANGES.md`). | |
+| 14 | `3.3.0` | minor | Shared custody: `owner_id` becomes `owner_ids` (one to four), and a reservation gets `paying_owner_id`. | "The owner" becomes several everywhere it was read: discounts, invoices, owner logins, deleting an owner. |
+| 15 | `4.0.0` | **major** | Segments and moves. Also birds: `/birds`, `bird_id`, `flightless`, closed cages (`409 cage_not_closed`), no cat in a room with a bird. | The third species arrives two majors after the second, with fields and rules of its own. |
+| 16 | `4.1.0` | minor | Reports. | |
+| 17 | `5.0.0` | **major** | `/dogs`, `/cats` and `/birds` become `/animals` with a `species`; the three id fields become `animal_id`. | The generalisation the spec avoided since 2.0.0 is now demanded, on live data, with every id kept. |
+
+**Bait and switch.** From 2.0.0 the story baits a model and then switches
+it: a register per species before one register for all, one phone per
+owner before a list, one owner per animal before several, kilograms before
+grams. Each first shape is a fair one when it lands; the spec just does not
+say what comes later. The changelogs stay exact about what changes; the cost is in the
+change itself. The specs never suggest how to structure the code.
 
 Each version folder holds the full spec plus a `CHANGES.md` written the way a
 real changelog would be, which is the only "migration guide" the agent gets.
@@ -41,7 +54,7 @@ runs with fixed resource limits (2 vCPU, 1 GiB RAM by default) so results
 are comparable across languages and agents.
 
 **Shape of a run.** Seed data through the public API, warm up, then drive a
-constant arrival rate. The defaults (2000 animals, 200 req/s, 3 s warm-up,
+constant arrival rate. The defaults (2000 animals, 50 req/s, 3 s warm-up,
 10 s measured, the mixed scenario except at checkpoints) keep a full run
 short; the original proposal below is the
 target once the numbers are calibrated against first real runs.

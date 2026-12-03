@@ -140,7 +140,11 @@ type Run struct {
 	// release), "run" (the whole story), "version" (one per spec version)
 	// or "turn". Empty in runs
 	// from before the option, which were "run".
-	Session string    `json:"session,omitempty"`
+	Session string `json:"session,omitempty"`
+	// State is what a new session found in the harness's own state folder:
+	// "fresh" (nothing) or "kept" (what the session before left). Empty in
+	// runs from before the option, which were "kept".
+	State   string    `json:"state,omitempty"`
 	Repeat  int       `json:"repeat,omitempty"`
 	Started time.Time `json:"started"`
 	Ended   time.Time `json:"ended"`

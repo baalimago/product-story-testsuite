@@ -47,7 +47,7 @@ func init() {
 	suite.AddMigration(suite.Migration{
 		To: "4.0.0", ID: "upgrade/4.0.0/one-segment",
 		Title: "A reservation from 3.2.0 is one segment at its old nightly rate, its price unchanged after the rates went up",
-		Rule:  segmentsUp,
+		Rule:  segmentsUp + " Every existing cage is not closed (`closed: false`).",
 		Before: func(t *suite.T) map[string]string {
 			setPrices(t, "EUR", 1000, 2000, 3000)
 			o, d, c, dogs, cats := pricedPair(t)
@@ -69,6 +69,8 @@ func init() {
 				[]any{obj{"room_id": s["room"], "cage_id": s["cage"], "from": s["from"], "to": s["to"], "nightly": 1000}}, res["segments"])
 			t.Equal(r, "its price is unchanged", obj{"currency": "EUR", "subtotal": 2000, "discount_percent": 0, "total": 2000}, res["price"])
 			t.Error(move(t, s["billed"], obj{"from": s["billed_from"], "cage_id": s["other"]}), 409, "invoiced")
+			r2, room := getRoom(t, s["room"])
+			t.Equal(r2, "a cage from before 4.0.0 is not closed", false, cage(room, 1)["closed"])
 		},
 	})
 
@@ -116,10 +118,10 @@ func init() {
 				s := nights(0, 4)
 				res := reserveIn(t, a["id"], cage(room, 1), s)
 				moved(t, res["id"], obj{"from": s.day(2), "cage_id": cage(other, 1)["id"]})
-				r := t.Do("GET", animalPath(a["id"])+"/location?date="+s.day(1), nil)
+				r := t.Do("GET", animalPath(t, a["id"])+"/location?date="+s.day(1), nil)
 				t.Status(r, 200)
 				t.Equal(r, "on the second night it is in the first cage", cage(room, 1)["id"], r.Obj(t)["cage_id"])
-				r2 := t.Do("GET", animalPath(a["id"])+"/location?date="+s.day(3), nil)
+				r2 := t.Do("GET", animalPath(t, a["id"])+"/location?date="+s.day(3), nil)
 				t.Status(r2, 200)
 				t.Equal(r2, "on the last night it is in the new cage", cage(other, 1)["id"], r2.Obj(t)["cage_id"])
 				t.Equal(r2, "in the new room", other["id"], r2.Obj(t)["room_id"])
@@ -135,8 +137,8 @@ func init() {
 				res := reserveIn(t, ready(t, "dog", nil)["id"], cage(room, 1), s)
 				moved(t, res["id"], obj{"from": s.day(2), "cage_id": cage(room, 2)["id"]})
 				reserveIn(t, ready(t, "dog", nil)["id"], cage(room, 1), stay{s.start.AddDate(0, 0, 2), s.end})
-				t.Error(t.Do("POST", "/reservations", stay{s.start.AddDate(0, 0, 2), s.end}.body(ready(t, "dog", nil)["id"], obj{"cage_id": cage(room, 2)["id"]})), 409, "cage_occupied")
-				t.Error(t.Do("POST", "/reservations", stay{s.start, s.start.AddDate(0, 0, 2)}.body(ready(t, "dog", nil)["id"], obj{"cage_id": cage(room, 1)["id"]})), 409, "cage_occupied")
+				t.Error(t.Do("POST", "/reservations", stay{s.start.AddDate(0, 0, 2), s.end}.body(t, ready(t, "dog", nil)["id"], obj{"cage_id": cage(room, 2)["id"]})), 409, "cage_occupied")
+				t.Error(t.Do("POST", "/reservations", stay{s.start, s.start.AddDate(0, 0, 2)}.body(t, ready(t, "dog", nil)["id"], obj{"cage_id": cage(room, 1)["id"]})), 409, "cage_occupied")
 			},
 		},
 		suite.Test{

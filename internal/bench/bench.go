@@ -47,7 +47,7 @@ type Config struct {
 
 // Default is the load psts grade uses unless told otherwise.
 func Default() Config {
-	return Config{Rate: 200, Warmup: 3 * time.Second, Duration: 10 * time.Second, Animals: 2000, Timeout: 100 * time.Millisecond, SeedTimeout: 10 * time.Second, MaxTimeoutPct: 1}
+	return Config{Rate: 50, Warmup: 3 * time.Second, Duration: 10 * time.Second, Animals: 2000, Timeout: 100 * time.Millisecond, SeedTimeout: 10 * time.Second, MaxTimeoutPct: 1}
 }
 
 // Usage reads the service's CPU time and memory in use, for the CPU each
@@ -401,7 +401,7 @@ type world struct {
 	client *http.Client
 	loader *http.Client // for seeding: the same connections, a longer timeout
 
-	animals  string // "/dogs" or "/animals"
+	animals  string // the dogs' register: "/dogs", from 5.0.0 "/animals"
 	owners   int
 	booked   int
 	sent     atomic.Int64 // seed requests
@@ -425,7 +425,7 @@ func newWorld(base string, v suite.Version, cfg Config) *world {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.MaxIdleConns, tr.MaxIdleConnsPerHost = maxInFlight, maxInFlight
 	w := &world{base: strings.TrimRight(base, "/"), v: v, cfg: cfg, client: &http.Client{Transport: tr, Timeout: cfg.Timeout}, loader: &http.Client{Transport: tr, Timeout: cfg.SeedTimeout}, animals: "/dogs"}
-	if v.AtLeast("2.0.0") {
+	if w.unified() {
 		w.animals = "/animals"
 	}
 	return w
@@ -476,7 +476,29 @@ func (w *world) send(ctx context.Context, client *http.Client, o op) (int, []byt
 	return resp.StatusCode, b, err
 }
 
-func (w *world) animalPath(id string) string { return w.animals + "/" + id }
+// unified: one register for every species, with a species field.
+func (w *world) unified() bool { return w.v.AtLeast("5.0.0") }
+
+// register is where animals of a species are registered and listed.
+func (w *world) register(species string) string {
+	if w.unified() || species == "dog" {
+		return w.animals
+	}
+	return "/" + species + "s"
+}
+
+func (w *world) animalPath(a *animal) string { return w.register(a.species) + "/" + a.id }
+
+// refKey is the field that names an animal in other objects.
+func (w *world) refKey(a *animal) string {
+	if w.unified() {
+		return "animal_id"
+	}
+	if w.v.AtLeast("2.0.0") {
+		return a.species + "_id"
+	}
+	return "dog_id"
+}
 
 func (w *world) keepCursor(c string) {
 	w.cursorMu.Lock()

@@ -73,7 +73,7 @@ func init() {
 			_, inv := invoice(t, o["id"], res["id"])
 			return map[string]string{"loc": fmt.Sprint(loc["id"]), "from": s.day(0), "to": s.day(2),
 				"booked": fmt.Sprint(field(after["price"], "total")), "invoiced": fmt.Sprint(inv["total"]), "issued": fmt.Sprint(inv["issued_on"]),
-				"day": fmt.Sprint(res["created_at"])[:10]}
+				"day": dayOf(res["created_at"])}
 		},
 		After: func(t *suite.T, s map[string]string) {
 			r, rows := report(t, "occupancy", span(s["from"], s["to"], s["loc"]))
@@ -176,14 +176,14 @@ func init() {
 				reserveIn(t, ready(t, "dog", obj{"weight_kg": 30, "owner": obj{"name": "Two", "phone": phone()}})["id"], cage(room, 2), nights(0, 1))
 				gone := reserveIn(t, ready(t, "dog", obj{"weight_kg": 30, "owner": obj{"name": "Three", "phone": phone()}})["id"], cage(room, 2), nights(0, 3))
 				t.Status(t.Do("DELETE", reservationPath(gone["id"]), nil), 204)
-				d := fmt.Sprint(a["created_at"])[:10]
+				d := dayOf(a["created_at"])
 				next := date(day(d+"T00:00:00Z").AddDate(0, 0, 1))
 				r, rows := report(t, "revenue", span(d, next, loc["id"]))
 				t.Equal(r, "2 small nights and 1 large night, nothing invoiced", []obj{{"period": d, "location_id": loc["id"], "booked": obj{"EUR": "5000"}, "invoiced": obj{}}}, numbers(rows))
 				q := span(d, next, loc["id"])
 				q.Set("group", "month")
 				r2, months := report(t, "revenue", q)
-				t.Equal(r2, "the same by month", []obj{{"period": d[:7], "location_id": loc["id"], "booked": obj{"EUR": "5000"}, "invoiced": obj{}}}, numbers(months))
+				t.Equal(r2, "the same by month", []obj{{"period": d[:min(7, len(d))], "location_id": loc["id"], "booked": obj{"EUR": "5000"}, "invoiced": obj{}}}, numbers(months))
 				r3, later := report(t, "revenue", span(next, date(day(next+"T00:00:00Z").AddDate(0, 0, 1)), loc["id"]))
 				t.Equal(r3, "nothing the day after", 0, len(later))
 			},
@@ -215,7 +215,7 @@ func init() {
 				a := reserveIn(t, ready(t, "dog", obj{"weight_kg": 5, "owner": obj{"name": "Euro", "phone": phone()}})["id"], cage(room, 1), nights(0, 1))
 				t.Status(t.Do("PUT", locationPath(loc["id"])+"/prices", obj{"currency": "SEK", "small": 12000, "medium": 1, "large": 1}), 200)
 				reserveIn(t, ready(t, "dog", obj{"weight_kg": 5, "owner": obj{"name": "Krona", "phone": phone()}})["id"], cage(room, 1), nights(0, 1))
-				d := fmt.Sprint(a["created_at"])[:10]
+				d := dayOf(a["created_at"])
 				r, rows := report(t, "revenue", span(d, date(day(d+"T00:00:00Z").AddDate(0, 0, 1)), loc["id"]))
 				t.Equal(r, "EUR and SEK side by side", []obj{{"period": d, "location_id": loc["id"], "booked": obj{"EUR": "1000", "SEK": "12000"}, "invoiced": obj{}}}, numbers(rows))
 			},
@@ -258,4 +258,13 @@ func numbers(rows []obj) []obj {
 		out = append(out, c)
 	}
 	return out
+}
+
+// dayOf is the date part of a timestamp.
+func dayOf(ts any) string {
+	s := fmt.Sprint(ts)
+	if len(s) < 10 {
+		return s
+	}
+	return s[:10]
 }

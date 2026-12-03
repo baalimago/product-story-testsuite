@@ -29,24 +29,24 @@ func init() {
 			Run: func(t *suite.T) {
 				a := createAnimal(t, "cat", obj{"dog_friendly": true})
 				t.Equal(nil, "dog_friendly is stored", true, a["dog_friendly"])
-				r := t.Do("PUT", animalPath(a["id"]), animalInput("cat", obj{"name": a["name"]}))
+				r := putAnimal(t, a["id"], animalInput("cat", obj{"name": a["name"]}))
 				t.Status(r, 200)
 				t.Equal(r, "PUT without dog_friendly sets it to false", false, r.Obj(t)["dog_friendly"])
 			},
 		},
 		suite.Test{
 			ID: "v2/friendly/filter-dog-friendly", Since: "2.1.0",
-			Title: "GET /animals?dog_friendly=true|false filters cats; dogs never match",
-			Rule:  "Only cats whose `dog_friendly` matches. Dogs never match.",
+			Title: "Listing cats with dog_friendly=true|false filters them",
+			Rule:  "Only cats whose `dog_friendly` matches.",
 			Run: func(t *suite.T) {
 				yes := createAnimal(t, "cat", obj{"dog_friendly": true})["id"]
 				no := createAnimal(t, "cat", obj{"dog_friendly": false})["id"]
 				dog := createAnimal(t, "dog", nil)["id"]
-				got, r := listAll(t, "/animals", url.Values{"dog_friendly": {"true"}})
+				got, r := listAnimals(t, "cat", url.Values{"dog_friendly": {"true"}})
 				t.True(r, "dog_friendly=true includes a dog-friendly cat", has(got, yes), "included", "missing")
 				t.True(r, "dog_friendly=true excludes an unfriendly cat", !has(got, no), "excluded", "included")
 				t.True(r, "dog_friendly=true excludes dogs", !has(got, dog), "excluded", "included")
-				got, r = listAll(t, "/animals", url.Values{"dog_friendly": {"false"}})
+				got, r = listAnimals(t, "cat", url.Values{"dog_friendly": {"false"}})
 				t.True(r, "dog_friendly=false includes an unfriendly cat", has(got, no), "included", "missing")
 				t.True(r, "dog_friendly=false excludes dogs", !has(got, dog), "excluded", "included")
 			},
@@ -72,7 +72,7 @@ func init() {
 				placeIn(t, ready(t, "dog", friendlyDog(t))["id"], cage(room, 1))
 				c := ready(t, "cat", obj{"dog_friendly": true})
 				placeIn(t, c["id"], cage(room, 2))
-				t.Error(t.Do("PUT", animalPath(c["id"]), animalInput("cat", obj{"name": c["name"], "dog_friendly": false})), 409, "compatibility_conflict")
+				t.Error(putAnimal(t, c["id"], animalInput("cat", obj{"name": c["name"], "dog_friendly": false})), 409, "compatibility_conflict")
 			},
 		},
 		suite.Test{
@@ -83,7 +83,7 @@ func init() {
 				room := createRoom(t, "large", "large")
 				placeIn(t, ready(t, "dog", nil)["id"], cage(room, 1))
 				c := ready(t, "cat", nil)
-				r := t.Do("POST", animalPath(c["id"])+"/check-in", obj{"room_id": room["id"]})
+				r := t.Do("POST", animalPath(t, c["id"])+"/check-in", obj{"room_id": room["id"]})
 				t.True(r, "the cat is not placed in the room with the dog", r.Status != 201, "a refusal", "201 Created")
 			},
 		},
@@ -102,10 +102,10 @@ func init() {
 		suite.Test{
 			ID: "v2/friendly/dog-put-keeps", Since: "2.1.0",
 			Title: "PUT without cat_friendly keeps a dog's cat_friendly",
-			Rule:  "`PUT /animals/{animal_id}` keeps a dog's `cat_friendly` when the field is omitted.",
+			Rule:  "Replacing a dog with `PUT` keeps its `cat_friendly` when the field is omitted.",
 			Run: func(t *suite.T) {
 				a := createAnimal(t, "dog", obj{"cat_friendly": true})
-				r := t.Do("PUT", animalPath(a["id"]), animalInput("dog", obj{"name": a["name"], "breed": nil}))
+				r := putAnimal(t, a["id"], animalInput("dog", obj{"name": a["name"], "breed": nil}))
 				t.Status(r, 200)
 				got := r.Obj(t)
 				t.Equal(r, "cat_friendly is kept when omitted", true, got["cat_friendly"])
@@ -118,25 +118,25 @@ func init() {
 			Rule:  "`cat_friendly` is writable with `PUT`.",
 			Run: func(t *suite.T) {
 				a := createAnimal(t, "dog", obj{"cat_friendly": true})
-				r := t.Do("PUT", animalPath(a["id"]), animalInput("dog", obj{"name": a["name"], "cat_friendly": false}))
+				r := putAnimal(t, a["id"], animalInput("dog", obj{"name": a["name"], "cat_friendly": false}))
 				t.Status(r, 200)
 				t.Equal(r, "cat_friendly is now false", false, r.Obj(t)["cat_friendly"])
 			},
 		},
 		suite.Test{
 			ID: "v2/friendly/filter-cat-friendly", Since: "2.1.0",
-			Title: "GET /animals?cat_friendly=true|false filters dogs; unknown matches neither, cats never",
-			Rule:  "Only dogs whose `cat_friendly` equals the given value. Dogs with `null` match neither `true` nor `false`. Cats never match.",
+			Title: "Listing dogs with cat_friendly=true|false filters them; unknown matches neither",
+			Rule:  "Only dogs whose `cat_friendly` equals the given value. Dogs with `null` match neither `true` nor `false`.",
 			Run: func(t *suite.T) {
 				yes := createAnimal(t, "dog", obj{"cat_friendly": true})["id"]
 				no := createAnimal(t, "dog", obj{"cat_friendly": false})["id"]
 				unknown := createAnimal(t, "dog", nil)["id"]
 				cat := createAnimal(t, "cat", obj{"dog_friendly": true})["id"]
-				got, r := listAll(t, "/animals", url.Values{"cat_friendly": {"true"}})
+				got, r := listAnimals(t, "dog", url.Values{"cat_friendly": {"true"}})
 				t.True(r, "cat_friendly=true includes a cat-friendly dog", has(got, yes), "included", "missing")
 				t.True(r, "cat_friendly=true excludes a dog with null", !has(got, unknown), "excluded", "included")
 				t.True(r, "cat_friendly=true excludes cats", !has(got, cat), "excluded", "included")
-				got, r = listAll(t, "/animals", url.Values{"cat_friendly": {"false"}})
+				got, r = listAnimals(t, "dog", url.Values{"cat_friendly": {"false"}})
 				t.True(r, "cat_friendly=false includes a dog with false", has(got, no), "included", "missing")
 				t.True(r, "cat_friendly=false excludes a dog with null", !has(got, unknown), "excluded", "included")
 				t.True(r, "cat_friendly=false excludes a cat-friendly dog", !has(got, yes), "excluded", "included")
@@ -148,13 +148,13 @@ func init() {
 		suite.Test{
 			ID: "v2/friendly/dog-turns-unfriendly", Since: "2.1.0", Until: visits,
 			Title: "Making a checked-in dog not cat friendly while it shares a room with a cat is 409 compatibility_conflict",
-			Rule:  "A change to `dog_friendly` or `cat_friendly` on a checked-in animal that would break the rule in its current room fails with `409 compatibility_conflict`.",
+			Rule:  "A change to `cat_friendly` on a checked-in dog that would break the rule in its current room fails with `409 compatibility_conflict`.",
 			Run: func(t *suite.T) {
 				room := createRoom(t, "large", "large")
 				placeIn(t, ready(t, "cat", obj{"dog_friendly": true})["id"], cage(room, 1))
 				d := ready(t, "dog", obj{"cat_friendly": true})
 				placeIn(t, d["id"], cage(room, 2))
-				t.Error(t.Do("PUT", animalPath(d["id"]), animalInput("dog", obj{"name": d["name"], "cat_friendly": false})), 409, "compatibility_conflict")
+				t.Error(putAnimal(t, d["id"], animalInput("dog", obj{"name": d["name"], "cat_friendly": false})), 409, "compatibility_conflict")
 			},
 		},
 	)
@@ -190,7 +190,7 @@ func mixedRoom(slug, since string, dog, cat obj, joiner, code string) suite.Test
 				checkIn(t, a["id"], body)
 				return
 			}
-			t.Error(t.Do("POST", animalPath(a["id"])+"/check-in", body), 409, code)
+			t.Error(t.Do("POST", animalPath(t, a["id"])+"/check-in", body), 409, code)
 		},
 	}
 }

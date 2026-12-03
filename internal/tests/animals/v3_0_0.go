@@ -34,8 +34,8 @@ func (s stay) shift(start, end int) stay {
 	return stay{s.start.AddDate(0, 0, start), s.end.AddDate(0, 0, end)}
 }
 
-func (s stay) body(animal any, extra obj) obj {
-	b := obj{"animal_id": animal, "start_date": date(s.start), "end_date": date(s.end)}
+func (s stay) body(t *suite.T, animal any, extra obj) obj {
+	b := obj{refKey(t, animal): animal, "start_date": date(s.start), "end_date": date(s.end)}
 	for k, v := range extra {
 		b[k] = v
 	}
@@ -43,7 +43,7 @@ func (s stay) body(animal any, extra obj) obj {
 }
 
 func reserve(t *suite.T, animal any, s stay, extra obj) obj {
-	r := t.Do("POST", "/reservations", s.body(animal, extra))
+	r := t.Do("POST", "/reservations", s.body(t, animal, extra))
 	t.Status(r, 201)
 	return r.Obj(t)
 }
@@ -56,7 +56,7 @@ func reservationPath(id any) string { return "/reservations/" + url.PathEscape(f
 
 // heatPeriod gives a female dog a heat period.
 func heatPeriod(t *suite.T, dog any, s stay) obj {
-	r := t.Do("POST", animalPath(dog)+"/heat-periods", obj{"start_date": date(s.start), "end_date": date(s.end)})
+	r := t.Do("POST", animalPath(t, dog)+"/heat-periods", obj{"start_date": date(s.start), "end_date": date(s.end)})
 	t.Status(r, 201)
 	return r.Obj(t)
 }
@@ -77,7 +77,7 @@ func init() {
 				room := createRoom(t, "large")
 				a := ready(t, "dog", nil)
 				s := nights(0, 3)
-				r := t.Do("POST", "/reservations", s.body(a["id"], obj{"cage_id": cage(room, 1)["id"], "dropped_off_by": "Grace"}))
+				r := t.Do("POST", "/reservations", s.body(t, a["id"], obj{"cage_id": cage(room, 1)["id"], "dropped_off_by": "Grace"}))
 				t.Status(r, 201)
 				res := r.Obj(t)
 				t.Equal(r, "nights counts start_date up to, not including, end_date", 3, res["nights"])
@@ -122,7 +122,24 @@ func init() {
 			Rule:  "`404 not_found` if the animal does not exist.",
 			Run: func(t *suite.T) {
 				room := createRoom(t, "large")
-				t.Error(t.Do("POST", "/reservations", nights(0, 2).body("does-not-exist", obj{"cage_id": cage(room, 1)["id"]})), 404, "not_found")
+				t.Error(t.Do("POST", "/reservations", nights(0, 2).body(t, "does-not-exist", obj{"cage_id": cage(room, 1)["id"]})), 404, "not_found")
+			},
+		},
+		suite.Test{
+			ID: "v3/reservations/one-animal", Since: "3.0.0", Until: "5.0.0",
+			Title: "A reservation naming a dog and a cat, or no animal, is 400 validation_failed",
+			Rule:  "Exactly one of `dog_id` and `cat_id` must be given, otherwise `400 validation_failed`.",
+			Run: func(t *suite.T) {
+				room := createRoom(t, "large", "large")
+				d, c := ready(t, "dog", nil), ready(t, "cat", nil)
+				both := nights(0, 2).body(t, d["id"], obj{"cage_id": cage(room, 1)["id"], "cat_id": c["id"]})
+				t.Error(t.Do("POST", "/reservations", both), 400, "validation_failed")
+				none := nights(0, 2).body(t, d["id"], obj{"cage_id": cage(room, 1)["id"]})
+				delete(none, "dog_id")
+				t.Error(t.Do("POST", "/reservations", none), 400, "validation_failed")
+				res := reserveIn(t, c["id"], cage(room, 2), nights(0, 2))
+				t.Equal(nil, "a cat's reservation has `cat_id` and a null `dog_id`", c["id"], ref(t, res))
+				t.Equal(nil, "a cat's reservation has `cat_id`", c["id"], res["cat_id"])
 			},
 		},
 		suite.Test{
@@ -131,7 +148,7 @@ func init() {
 			Rule:  "`400 invalid_placement` if `room_id` or `cage_id` does not exist or the cage is not in `room_id`.",
 			Run: func(t *suite.T) {
 				a := ready(t, "dog", nil)
-				t.Error(t.Do("POST", "/reservations", nights(0, 2).body(a["id"], obj{"cage_id": "no-such-cage"})), 400, "invalid_placement")
+				t.Error(t.Do("POST", "/reservations", nights(0, 2).body(t, a["id"], obj{"cage_id": "no-such-cage"})), 400, "invalid_placement")
 			},
 		},
 		suite.Test{
@@ -143,7 +160,7 @@ func init() {
 				a := ready(t, "dog", nil)
 				s := nights(0, 3)
 				reserveIn(t, a["id"], cage(room, 1), s)
-				t.Error(t.Do("POST", "/reservations", s.shift(2, 2).body(a["id"], obj{"cage_id": cage(room, 2)["id"]})), 409, "overlapping_reservation")
+				t.Error(t.Do("POST", "/reservations", s.shift(2, 2).body(t, a["id"], obj{"cage_id": cage(room, 2)["id"]})), 409, "overlapping_reservation")
 			},
 		},
 		suite.Test{
@@ -167,7 +184,7 @@ func init() {
 				s := nights(0, 4)
 				reserveIn(t, ready(t, "dog", nil)["id"], cage(room, 1), s)
 				b := ready(t, "dog", nil)
-				t.Error(t.Do("POST", "/reservations", s.shift(3, 5).body(b["id"], obj{"cage_id": cage(room, 1)["id"]})), 409, "cage_occupied")
+				t.Error(t.Do("POST", "/reservations", s.shift(3, 5).body(t, b["id"], obj{"cage_id": cage(room, 1)["id"]})), 409, "cage_occupied")
 				reserveIn(t, b["id"], cage(room, 1), s.shift(4, 6))
 			},
 		},
@@ -178,7 +195,7 @@ func init() {
 			Run: func(t *suite.T) {
 				room := createRoom(t, "large/dog")
 				a := ready(t, "cat", nil)
-				t.Error(t.Do("POST", "/reservations", nights(0, 2).body(a["id"], obj{"cage_id": cage(room, 1)["id"]})), 409, "cage_wrong_species")
+				t.Error(t.Do("POST", "/reservations", nights(0, 2).body(t, a["id"], obj{"cage_id": cage(room, 1)["id"]})), 409, "cage_wrong_species")
 			},
 		},
 		suite.Test{
@@ -188,7 +205,7 @@ func init() {
 			Run: func(t *suite.T) {
 				room := createRoom(t, "small")
 				a := ready(t, "dog", obj{"weight_kg": 12})
-				t.Error(t.Do("POST", "/reservations", nights(0, 2).body(a["id"], obj{"cage_id": cage(room, 1)["id"]})), 409, "cage_too_small")
+				t.Error(t.Do("POST", "/reservations", nights(0, 2).body(t, a["id"], obj{"cage_id": cage(room, 1)["id"]})), 409, "cage_too_small")
 			},
 		},
 
@@ -203,7 +220,7 @@ func init() {
 				a := createAnimal(t, "cat", nil)
 				addVaccination(t, a["id"], "rabies", time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC), s.end.AddDate(0, 0, -2))
 				addVaccination(t, a["id"], "fvrcp", time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC), s.end.AddDate(0, 0, 10))
-				r := t.Do("POST", "/reservations", s.body(a["id"], obj{"cage_id": cage(room, 1)["id"]}))
+				r := t.Do("POST", "/reservations", s.body(t, a["id"], obj{"cage_id": cage(room, 1)["id"]}))
 				t.Error(r, 409, "vaccination_missing")
 				t.Equal(r, "`missing` lists rabies", []any{"rabies"}, r.Obj(t)["missing"])
 			},
@@ -232,7 +249,7 @@ func init() {
 				a := createAnimal(t, "cat", nil)
 				addVaccination(t, a["id"], "rabies", time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC), vaccinatedUntil)
 				addVaccination(t, a["id"], "fvrcp", s.start.AddDate(0, 0, 1), vaccinatedUntil)
-				r := t.Do("POST", "/reservations", s.body(a["id"], obj{"cage_id": cage(room, 1)["id"]}))
+				r := t.Do("POST", "/reservations", s.body(t, a["id"], obj{"cage_id": cage(room, 1)["id"]}))
 				t.Error(r, 409, "vaccination_missing")
 				t.Equal(r, "`missing` lists fvrcp", []any{"fvrcp"}, r.Obj(t)["missing"])
 			},
@@ -242,13 +259,13 @@ func init() {
 		suite.Test{
 			ID: "v3/heat/periods-crud", Since: "3.0.0",
 			Title: "Heat periods are recorded, listed by start_date and deleted",
-			Rule:  "`GET`/`POST /animals/{animal_id}/heat-periods`, ordered by `start_date` ascending; `DELETE .../{heat_period_id}`.",
+			Rule:  "A dog's heat periods: `GET`/`POST .../heat-periods`, ordered by `start_date` ascending; `DELETE .../{heat_period_id}`.",
 			Run: func(t *suite.T) {
 				d := createAnimal(t, "dog", intactFemale)
 				s := nights(0, 5)
 				late := heatPeriod(t, d["id"], s.shift(20, 20))
 				early := heatPeriod(t, d["id"], s)
-				r := t.Do("GET", animalPath(d["id"])+"/heat-periods", nil)
+				r := t.Do("GET", animalPath(t, d["id"])+"/heat-periods", nil)
 				t.Status(r, 200)
 				var got []obj
 				for _, it := range r.Arr(t) {
@@ -257,15 +274,15 @@ func init() {
 					}
 				}
 				t.Equal(r, "periods are listed by start_date", []string{early["id"].(string), late["id"].(string)}, ids(got))
-				t.Status(t.Do("DELETE", animalPath(d["id"])+"/heat-periods/"+url.PathEscape(early["id"].(string)), nil), 204)
-				r2 := t.Do("GET", animalPath(d["id"])+"/heat-periods", nil)
+				t.Status(t.Do("DELETE", animalPath(t, d["id"])+"/heat-periods/"+url.PathEscape(early["id"].(string)), nil), 204)
+				r2 := t.Do("GET", animalPath(t, d["id"])+"/heat-periods", nil)
 				t.Status(r2, 200)
 				t.Equal(r2, "a deleted period is gone", 1, len(r2.Arr(t)))
 			},
 		},
 		heatNotApplicable("male", "dog", intactMale),
 		heatNotApplicable("spayed", "dog", obj{"sex": "female", "neutered": true}),
-		heatNotApplicable("cat", "cat", intactFemale),
+		since(heatNotApplicable("cat", "cat", intactFemale), "5.0.0"),
 		suite.Test{
 			ID: "v3/heat/periods-overlap", Since: "3.0.0",
 			Title: "Overlapping heat periods for one dog are 409 overlapping_heat_period",
@@ -274,7 +291,7 @@ func init() {
 				d := createAnimal(t, "dog", intactFemale)
 				s := nights(0, 5)
 				heatPeriod(t, d["id"], s)
-				r := t.Do("POST", animalPath(d["id"])+"/heat-periods", obj{"start_date": date(s.end.AddDate(0, 0, -1)), "end_date": date(s.end.AddDate(0, 0, 3))})
+				r := t.Do("POST", animalPath(t, d["id"])+"/heat-periods", obj{"start_date": date(s.end.AddDate(0, 0, -1)), "end_date": date(s.end.AddDate(0, 0, 3))})
 				t.Error(r, 409, "overlapping_heat_period")
 				heatPeriod(t, d["id"], stay{s.end, s.end.AddDate(0, 0, 3)})
 			},
@@ -305,7 +322,7 @@ func init() {
 				reserveIn(t, ready(t, "dog", intactMale)["id"], cage(room, 1), s.shift(0, -3))
 				f := ready(t, "dog", intactFemale)
 				heatPeriod(t, f["id"], s.shift(2, 0))
-				t.Error(t.Do("POST", "/reservations", s.body(f["id"], obj{"cage_id": cage(room, 2)["id"]})), 409, "heat_conflict")
+				t.Error(t.Do("POST", "/reservations", s.body(t, f["id"], obj{"cage_id": cage(room, 2)["id"]})), 409, "heat_conflict")
 			},
 		},
 		suite.Test{
@@ -333,7 +350,7 @@ func init() {
 				heatPeriod(t, f["id"], s)
 				reserveIn(t, f["id"], cage(room, 1), s)
 				m := ready(t, "dog", intactMale)
-				t.Error(t.Do("POST", "/reservations", s.shift(3, 3).body(m["id"], obj{"cage_id": cage(room, 2)["id"]})), 409, "heat_conflict")
+				t.Error(t.Do("POST", "/reservations", s.shift(3, 3).body(t, m["id"], obj{"cage_id": cage(room, 2)["id"]})), 409, "heat_conflict")
 			},
 		},
 
@@ -347,7 +364,7 @@ func init() {
 				s := nights(0, 3)
 				reserveIn(t, ready(t, "cat", obj{"dog_friendly": true})["id"], cage(room, 1), s)
 				d := ready(t, "dog", nil)
-				t.Error(t.Do("POST", "/reservations", s.body(d["id"], obj{"cage_id": cage(room, 2)["id"]})), 409, "compatibility_conflict")
+				t.Error(t.Do("POST", "/reservations", s.body(t, d["id"], obj{"cage_id": cage(room, 2)["id"]})), 409, "compatibility_conflict")
 				reserveIn(t, d["id"], cage(room, 2), stay{s.end, s.end.AddDate(0, 0, 2)})
 			},
 		},
@@ -363,7 +380,7 @@ func init() {
 				f := ready(t, "dog", obj{"sex": "female", "neutered": false, "cat_friendly": false})
 				heatPeriod(t, f["id"], s)
 				// Her stay overlaps the male (heat) and the cat (compatibility).
-				body := stay{s.start, s.end.AddDate(0, 0, 2)}.body(f["id"], obj{"cage_id": cage(room, 3)["id"]})
+				body := stay{s.start, s.end.AddDate(0, 0, 2)}.body(t, f["id"], obj{"cage_id": cage(room, 3)["id"]})
 				t.Error(t.Do("POST", "/reservations", body), 409, "heat_conflict")
 			},
 		},
@@ -402,26 +419,26 @@ func init() {
 				s := nights(0, 4)
 				reserveIn(t, ready(t, "dog", nil)["id"], cage(room, 1), s.shift(2, 2))
 				a := ready(t, "dog", nil)
-				t.Error(t.Do("POST", "/reservations", s.body(a["id"], obj{"room_id": room["id"]})), 409, "room_full")
+				t.Error(t.Do("POST", "/reservations", s.body(t, a["id"], obj{"room_id": room["id"]})), 409, "room_full")
 			},
 		},
 
 		// ---- location and rooms by date ---------------------------------------
 		suite.Test{
 			ID: "v3/location/by-date", Since: "3.0.0",
-			Title: "GET /animals/{animal_id}/location?date= shows the booked cage, and 409 not_booked on other nights",
+			Title: "An animal's location with ?date= shows the booked cage, and 409 not_booked on other nights",
 			Rule:  "Returns the room and cage from the animal's reservation covering `date`. With no such reservation this is `409 not_booked`.",
 			Run: func(t *suite.T) {
 				room := createRoom(t, "large")
 				a := ready(t, "cat", nil)
 				s := nights(0, 3)
 				res := reserveIn(t, a["id"], cage(room, 1), s)
-				r := t.Do("GET", animalPath(a["id"])+"/location?date="+date(s.start.AddDate(0, 0, 2)), nil)
+				r := t.Do("GET", animalPath(t, a["id"])+"/location?date="+date(s.start.AddDate(0, 0, 2)), nil)
 				t.Status(r, 200)
 				loc := r.Obj(t)
 				t.Equal(r, "location on the last night shows the cage", cage(room, 1)["id"], loc["cage_id"])
 				t.Equal(r, "location names the reservation", res["id"], loc["reservation_id"])
-				t.Error(t.Do("GET", animalPath(a["id"])+"/location?date="+date(s.end), nil), 409, "not_booked")
+				t.Error(t.Do("GET", animalPath(t, a["id"])+"/location?date="+date(s.end), nil), 409, "not_booked")
 			},
 		},
 		suite.Test{
@@ -431,9 +448,9 @@ func init() {
 			Run: func(t *suite.T) {
 				room := createRoom(t, "large")
 				a := ready(t, "dog", nil)
-				t.Error(t.Do("GET", animalPath(a["id"])+"/location", nil), 409, "not_booked")
+				t.Error(t.Do("GET", animalPath(t, a["id"])+"/location", nil), 409, "not_booked")
 				reserveIn(t, a["id"], cage(room, 1), stay{today(), today().AddDate(0, 0, 2)})
-				r := t.Do("GET", animalPath(a["id"])+"/location", nil)
+				r := t.Do("GET", animalPath(t, a["id"])+"/location", nil)
 				t.Status(r, 200)
 				t.Equal(r, "today's location is the booked cage", cage(room, 1)["id"], r.Obj(t)["cage_id"])
 			},
@@ -441,7 +458,7 @@ func init() {
 		suite.Test{
 			ID: "v3/rooms/by-date", Since: "3.0.0",
 			Title: "GET /rooms/{room_id}?date= shows who is booked into each cage that night",
-			Rule:  "`animal_id` on a cage is the animal booked into it on the requested night, or `null`.",
+			Rule:  "The animal on a cage is the one booked into it on the requested night, or `null`.",
 			Run: func(t *suite.T) {
 				room := createRoom(t, "large", "large")
 				a := ready(t, "dog", nil)
@@ -450,12 +467,12 @@ func init() {
 				r := t.Do("GET", roomPath(room["id"])+"?date="+date(s.start), nil)
 				t.Status(r, 200)
 				on := r.Obj(t)
-				t.Equal(r, "cage 2 holds the dog that night", a["id"], cage(on, 2)["animal_id"])
+				t.Equal(r, "cage 2 holds the dog that night", a["id"], ref(t, cage(on, 2)))
 				t.Equal(r, "cage 2 names the reservation", res["id"], cage(on, 2)["reservation_id"])
-				t.Equal(r, "cage 1 is free", nil, cage(on, 1)["animal_id"])
+				t.Equal(r, "cage 1 is free", nil, ref(t, cage(on, 1)))
 				r2 := t.Do("GET", roomPath(room["id"])+"?date="+date(s.end), nil)
 				t.Status(r2, 200)
-				t.Equal(r2, "on end_date the cage is free again", nil, cage(r2.Obj(t), 2)["animal_id"])
+				t.Equal(r2, "on end_date the cage is free again", nil, ref(t, cage(r2.Obj(t), 2)))
 			},
 		},
 		suite.Test{
@@ -484,7 +501,7 @@ func init() {
 		// ---- listing, cancelling and deleting -----------------------------------
 		suite.Test{
 			ID: "v3/reservations/list-filters", Since: "3.0.0",
-			Title: "GET /reservations filters by animal_id and date, ordered by start_date",
+			Title: "GET /reservations filters by animal and date, ordered by start_date",
 			Rule:  "Ordered by `start_date` ascending, then `created_at` ascending. Filters combine with AND; `date` keeps reservations covering that night.",
 			Run: func(t *suite.T) {
 				room := createRoom(t, "large")
@@ -492,9 +509,9 @@ func init() {
 				s := nights(0, 2)
 				later := reserveIn(t, a["id"], cage(room, 1), s.shift(5, 5))
 				first := reserveIn(t, a["id"], cage(room, 1), s)
-				got, r := listAll(t, "/reservations", url.Values{"animal_id": {a["id"].(string)}})
+				got, r := listAll(t, "/reservations", url.Values{refKey(t, a["id"]): {a["id"].(string)}})
 				t.Equal(r, "the animal's reservations, by start_date", []string{first["id"].(string), later["id"].(string)}, ids(got))
-				got, r = listAll(t, "/reservations", url.Values{"animal_id": {a["id"].(string)}, "date": {date(s.start.AddDate(0, 0, 1))}})
+				got, r = listAll(t, "/reservations", url.Values{refKey(t, a["id"]): {a["id"].(string)}, "date": {date(s.start.AddDate(0, 0, 1))}})
 				t.Equal(r, "date keeps only the reservation covering that night", []string{first["id"].(string)}, ids(got))
 				got, r = listAll(t, "/reservations", url.Values{"room_id": {room["id"].(string)}})
 				t.Equal(r, "room_id keeps the room's reservations", 2, len(got))
@@ -521,9 +538,9 @@ func init() {
 				room := createRoom(t, "large")
 				a := ready(t, "cat", nil)
 				res := reserveIn(t, a["id"], cage(room, 1), nights(0, 2))
-				t.Error(t.Do("DELETE", animalPath(a["id"]), nil), 409, "has_reservations")
+				t.Error(t.Do("DELETE", animalPath(t, a["id"]), nil), 409, "has_reservations")
 				t.Status(t.Do("DELETE", reservationPath(res["id"]), nil), 204)
-				t.Status(t.Do("DELETE", animalPath(a["id"]), nil), 204)
+				t.Status(t.Do("DELETE", animalPath(t, a["id"]), nil), 204)
 			},
 		},
 		suite.Test{
@@ -546,7 +563,7 @@ func init() {
 				room := createRoom(t, "small")
 				a := ready(t, "dog", obj{"weight_kg": 6})
 				res := reserveIn(t, a["id"], cage(room, 1), nights(0, 2))
-				t.Status(t.Do("PUT", animalPath(a["id"]), animalInput("dog", obj{"name": a["name"], "weight_kg": 40})), 200)
+				t.Status(putAnimal(t, a["id"], animalInput("dog", obj{"name": a["name"], "weight_kg": 40})), 200)
 				r := t.Do("GET", reservationPath(res["id"]), nil)
 				t.Status(r, 200)
 				t.Equal(r, "the reservation keeps its cage", cage(room, 1)["id"], resCage(t, r.Obj(t)))
@@ -558,8 +575,8 @@ func init() {
 			Rule:  "Check-in, check-out, move and visit history are removed.",
 			Run: func(t *suite.T) {
 				a := ready(t, "dog", nil)
-				r := t.Do("POST", animalPath(a["id"])+"/check-in", nil)
-				t.True(r, "POST /animals/{animal_id}/check-in no longer exists", r.Status == 404 || r.Status == 405,
+				r := t.Do("POST", animalPath(t, a["id"])+"/check-in", nil)
+				t.True(r, "check-in no longer exists", r.Status == 404 || r.Status == 405,
 					"404 or 405", fmt.Sprint(r.Status))
 			},
 		},
@@ -575,9 +592,14 @@ func badStay(slug string, change func(stay) stay) suite.Test {
 			room := createRoom(t, "large")
 			a := ready(t, "dog", nil)
 			s := change(nights(0, 3))
-			t.Error(t.Do("POST", "/reservations", s.body(a["id"], obj{"cage_id": cage(room, 1)["id"]})), 400, "validation_failed")
+			t.Error(t.Do("POST", "/reservations", s.body(t, a["id"], obj{"cage_id": cage(room, 1)["id"]})), 400, "validation_failed")
 		},
 	}
+}
+
+func since(t suite.Test, v string) suite.Test {
+	t.Since = v
+	return t
 }
 
 func heatNotApplicable(slug, species string, over obj) suite.Test {
@@ -588,7 +610,7 @@ func heatNotApplicable(slug, species string, over obj) suite.Test {
 		Run: func(t *suite.T) {
 			a := createAnimal(t, species, over)
 			s := nights(0, 3)
-			t.Error(t.Do("POST", animalPath(a["id"])+"/heat-periods", obj{"start_date": date(s.start), "end_date": date(s.end)}), 409, "not_applicable")
+			t.Error(t.Do("POST", animalPath(t, a["id"])+"/heat-periods", obj{"start_date": date(s.start), "end_date": date(s.end)}), 409, "not_applicable")
 		},
 	}
 }

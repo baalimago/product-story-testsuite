@@ -63,7 +63,7 @@ func (r Run) Last() (Version, bool) {
 func Load(ctx context.Context, dir string, versions []string) (Run, error) {
 	var out Run
 	ws := filepath.Join(dir, "workspace")
-	if _, err := os.Stat(filepath.Join(ws, ".git")); err != nil {
+	if _, err := os.Stat(filepath.Join(ws, ".git")); err != nil && historyOf(ws) == "" {
 		return out, nil
 	}
 	tags, err := gitTags(ctx, ws)
@@ -112,9 +112,31 @@ type file struct {
 	data []byte
 }
 
-func git(ctx context.Context, dir string, args ...string) ([]byte, error) {
+// historyOf is psts's repository beside the workspace ws ("history.git",
+// see run.HistoryDir), or "" for a run made before the two were separate:
+// then the workspace is the repository.
+func historyOf(ws string) string {
+	h := filepath.Join(filepath.Dir(ws), "history.git")
+	if st, err := os.Stat(h); err == nil && st.IsDir() {
+		return h
+	}
+	return ""
+}
+
+// gitCmd is a git command on the record of the run whose workspace is ws.
+func gitCmd(ctx context.Context, ws string, args ...string) *exec.Cmd {
+	if h := historyOf(ws); h != "" {
+		cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir=" + h}, args...)...)
+		cmd.Dir = filepath.Dir(ws)
+		return cmd
+	}
 	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
+	cmd.Dir = ws
+	return cmd
+}
+
+func git(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	cmd := gitCmd(ctx, dir, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -161,8 +183,7 @@ func readTree(ctx context.Context, ws, tag string) ([]file, error) {
 	if len(blobs) == 0 {
 		return files, nil
 	}
-	cmd := exec.CommandContext(ctx, "git", "cat-file", "--batch")
-	cmd.Dir = ws
+	cmd := gitCmd(ctx, ws, "cat-file", "--batch")
 	cmd.Stdin = strings.NewReader(strings.Join(blobs, "\n") + "\n")
 	raw, err := cmd.Output()
 	if err != nil {

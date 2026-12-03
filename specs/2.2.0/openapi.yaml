@@ -28,6 +28,18 @@ info:
 
     Placement is checked only at check-in and when moving an animal.
 
+    **Dogs and cats.** Dogs are registered under `/dogs` and cats under `/cats`.
+    Every object that refers to an animal has `dog_id` and `cat_id`:
+    exactly one of them is set and the other is `null`.
+
+    **Ids.** An id is never used for more than one record, whatever its kind.
+
+    **Weights.** A dog's weight is `weight_kg`, in kilograms. A cat's
+    weight is `weight_g`, in whole grams, and a cat has no `weight_kg` and no
+    `weight` field. For cage sizes 1000 g is 1 kg: 10000 g fits a `small` cage,
+    10001 g to 25000 g needs `medium` or `large`, and more than 25000 g needs
+    `large`.
+
     **Owners.** Every animal belongs to exactly one owner (`/owners`). Two
     phone numbers are the same when their digits are the same: `+358 40 123
     4567`, `358401234567` and `(358) 40-123-4567` all name one owner. No two
@@ -65,10 +77,10 @@ info:
     - `staff` may do everything except `DELETE /rooms/{room_id}` and
       `GET /audit`.
     - `owner` may only read their own animals and themselves:
-      `GET /animals` (their animals only), `GET /animals/{animal_id}` and the
+      `GET /dogs` and `GET /cats` (their animals only), `GET /dogs/{dog_id}` and `GET /cats/{cat_id}` and the
       `GET`s under it (`/vaccinations`, `/visits`, `/location`) for their own
       animals, and `GET /owners/{owner_id}` and
-      `GET /owners/{owner_id}/animals` for themselves. Another owner's animal
+      `GET /owners/{owner_id}/dogs` and `GET /owners/{owner_id}/cats` for themselves. Another owner's animal
       or record is `404 not_found`, as if it didn't exist. Anything else,
       including all of `/v1`, is `403 forbidden`.
 
@@ -87,9 +99,9 @@ info:
 
     | request | `entity` | `action` |
     |---------|----------|----------|
-    | creating an animal (also each line of an import) | `animal` | `create` |
-    | replacing an animal, or setting its heat | `animal` | `update` |
-    | deleting an animal (its visits and vaccinations go with it, without entries of their own) | `animal` | `delete` |
+    | creating an animal (also each line of an import) | `dog` or `cat` | `create` |
+    | replacing an animal, or setting its heat | `dog` or `cat` | `update` |
+    | deleting an animal (its visits and vaccinations go with it, without entries of their own) | `dog` or `cat` | `delete` |
     | creating, replacing, deleting an owner, also an owner created from an inline `owner` | `owner` | `create`, `update`, `delete` |
     | setting an owner's login (`before` and `after` are `null`: no passwords in the log) | `login` | `update` |
     | adding or deleting a vaccination | `vaccination` | `create`, `delete` |
@@ -120,8 +132,10 @@ security:
 tags:
 - name: health
   description: Service readiness.
-- name: animals
-  description: The register of dogs and cats.
+- name: dogs
+  description: The register of dogs.
+- name: cats
+  description: The register of cats.
 - name: visits
   description: Check-in, check-out and visit history.
 - name: vaccinations
@@ -271,14 +285,14 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
-  /animals:
+  /dogs:
     get:
       tags:
-      - animals
-      operationId: listAnimals
-      summary: List animals
+      - dogs
+      operationId: listDogs
+      summary: List dogs
       description: |
-        Returns animals ordered by `created_at` ascending, one page at a time.
+        Returns dogs ordered by `created_at` ascending, one page at a time.
         Filters combine with AND.
       responses:
         '401':
@@ -286,84 +300,73 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '200':
-          description: A page of animals.
+          description: A page of dogs.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AnimalPage'
+                $ref: '#/components/schemas/DogPage'
         '400':
           $ref: '#/components/responses/BadRequest'
       parameters:
       - $ref: '#/components/parameters/Limit'
       - $ref: '#/components/parameters/Cursor'
-      - name: species
-        in: query
-        required: false
-        schema:
-          $ref: '#/components/schemas/Species'
       - name: vaccinated
         in: query
         required: false
-        description: Only animals whose `vaccinated` matches.
+        description: Only dogs whose `vaccinated` matches.
         schema:
           type: boolean
       - name: present
         in: query
         required: false
-        description: Only animals whose `checked_in` matches.
+        description: Only dogs whose `checked_in` matches.
         schema:
           type: boolean
       - name: in_heat
         in: query
         required: false
-        description: Only dogs whose `in_heat` matches. Cats and male dogs never match.
+        description: Only dogs whose `in_heat` matches. Male dogs never match.
         schema:
           type: boolean
       - name: owner_id
         in: query
         required: false
-        description: Only this owner's animals.
+        description: Only this owner's dogs.
         schema:
           type: string
-      - name: dog_friendly
-        in: query
-        required: false
-        description: Only cats whose `dog_friendly` matches. Dogs never match.
-        schema:
-          type: boolean
       - name: cat_friendly
         in: query
         required: false
         description: |
           Only dogs whose `cat_friendly` equals the given value. Dogs with
-          `null` match neither `true` nor `false`. Cats never match.
+          `null` match neither `true` nor `false`.
         schema:
           type: boolean
     post:
       tags:
-      - animals
-      operationId: createAnimal
-      summary: Register an animal
+      - dogs
+      operationId: createDog
+      summary: Register a dog
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/AnimalInput'
+              $ref: '#/components/schemas/DogInput'
       responses:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '201':
-          description: The animal was registered.
+          description: The dog was registered.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Animal'
+                $ref: '#/components/schemas/Dog'
           headers:
             Location:
-              description: URL of the new animal, `/animals/{animal_id}`.
+              description: URL of the new dog, `/dogs/{dog_id}`.
               schema:
                 type: string
         '400':
@@ -389,9 +392,7 @@ paths:
         defaults to `false`, and may be `true` only if `neutered` is `false`.
         Violations are `400 validation_failed`. Setting `in_heat` to `true` on a
         checked-in dog whose room holds an intact male dog fails with `409
-        heat_conflict`; move one of the animals first.
-
-        Cats have no `in_heat` field; sending it for a cat is `400 validation_failed`.
+        heat_conflict`; move one of the dogs first.
 
         Owner: give either `owner_id` (an existing owner) or `owner` (name and
         phone), not both and not neither (`400 validation_failed`). An unknown
@@ -400,20 +401,147 @@ paths:
         and that owner is used as it is: the inline name does not change it.
         When no owner has that phone number, a new owner is created from the
         inline details.
-  /animals/import:
+  /cats:
+    get:
+      tags:
+      - cats
+      operationId: listCats
+      summary: List cats
+      description: |
+        Returns cats ordered by `created_at` ascending, one page at a time.
+        Filters combine with AND.
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '200':
+          description: A page of cats.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CatPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+      - name: vaccinated
+        in: query
+        required: false
+        description: Only cats whose `vaccinated` matches.
+        schema:
+          type: boolean
+      - name: present
+        in: query
+        required: false
+        description: Only cats whose `checked_in` matches.
+        schema:
+          type: boolean
+      - name: owner_id
+        in: query
+        required: false
+        description: Only this owner's cats.
+        schema:
+          type: string
+      - name: dog_friendly
+        in: query
+        required: false
+        description: Only cats whose `dog_friendly` matches.
+        schema:
+          type: boolean
     post:
       tags:
-      - animals
-      operationId: importAnimals
-      summary: Register many animals at once
+      - cats
+      operationId: createCat
+      summary: Register a cat
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CatInput'
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '201':
+          description: The cat was registered.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cat'
+          headers:
+            Location:
+              description: URL of the new cat, `/cats/{cat_id}`.
+              schema:
+                type: string
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
       description: |
-        The body is newline-delimited JSON: one `AnimalInput` object per line,
+        Weight is given as `weight_g`, in whole grams from 1 to 120000. When it is
+        omitted or `null` the weight is unknown. `weight_kg` or `weight` on a cat is
+        `400 validation_failed`.
+
+        Owner: give either `owner_id` (an existing owner) or `owner` (name and
+        phone), not both and not neither (`400 validation_failed`). An unknown
+        `owner_id` is `422 unknown_owner`. An inline `owner` is matched to the
+        existing owner with the same phone number (see the API description),
+        and that owner is used as it is: the inline name does not change it.
+        When no owner has that phone number, a new owner is created from the
+        inline details.
+  /dogs/import:
+    post:
+      tags:
+      - dogs
+      operationId: importDogs
+      summary: Register many dogs at once
+      description: |
+        The body is newline-delimited JSON: one `DogInput` object per line,
         at most 10,000 lines. Blank lines are skipped and not counted. More
         lines are rejected as a whole with `400 too_many_lines` and nothing is
         imported.
 
         Each line is imported or rejected on its own, by the same rules as
-        `POST /animals`, in order: an inline owner on line 7 matches the owner
+        `POST /dogs`, in order: an inline owner on line 7 matches the owner
+        created by an inline owner on line 3. A rejected line doesn't stop the
+        rest. Lines are numbered from 1, counting blank lines.
+      requestBody:
+        required: true
+        content:
+          application/x-ndjson:
+            schema:
+              type: string
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '200':
+          description: What was imported and what was rejected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /cats/import:
+    post:
+      tags:
+      - cats
+      operationId: importCats
+      summary: Register many cats at once
+      description: |
+        The body is newline-delimited JSON: one `CatInput` object per line,
+        at most 10,000 lines. Blank lines are skipped and not counted. More
+        lines are rejected as a whole with `400 too_many_lines` and nothing is
+        imported.
+
+        Each line is imported or rejected on its own, by the same rules as
+        `POST /cats`, in order: an inline owner on line 7 matches the owner
         created by an inline owner on line 3. A rejected line doesn't stop the
         rest. Lines are numbered from 1, counting blank lines.
       requestBody:
@@ -567,15 +695,15 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
-  /owners/{owner_id}/animals:
+  /owners/{owner_id}/dogs:
     parameters:
     - $ref: '#/components/parameters/OwnerId'
     get:
       tags:
       - owners
-      operationId: listOwnerAnimals
-      summary: List an owner's animals
-      description: The owner's animals ordered by `created_at` ascending, one page at a time.
+      operationId: listOwnerDogs
+      summary: List an owner's dogs
+      description: The owner's dogs ordered by `created_at` ascending, one page at a time.
       parameters:
       - $ref: '#/components/parameters/Limit'
       - $ref: '#/components/parameters/Cursor'
@@ -585,46 +713,72 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '200':
-          description: A page of animals.
+          description: A page of dogs.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AnimalPage'
+                $ref: '#/components/schemas/DogPage'
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
-  /animals/{animal_id}:
+  /owners/{owner_id}/cats:
     parameters:
-    - $ref: '#/components/parameters/AnimalId'
+    - $ref: '#/components/parameters/OwnerId'
     get:
       tags:
-      - animals
-      operationId: getAnimal
-      summary: Get an animal
+      - owners
+      operationId: listOwnerCats
+      summary: List an owner's cats
+      description: The owner's cats ordered by `created_at` ascending, one page at a time.
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
       responses:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '200':
-          description: The animal.
+          description: A page of cats.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Animal'
+                $ref: '#/components/schemas/CatPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /dogs/{dog_id}:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
+    get:
+      tags:
+      - dogs
+      operationId: getDog
+      summary: Get a dog
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '200':
+          description: The dog.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dog'
         '404':
           $ref: '#/components/responses/NotFound'
     put:
       tags:
-      - animals
-      operationId: replaceAnimal
-      summary: Replace an animal's details
+      - dogs
+      operationId: replaceDog
+      summary: Replace a dog's details
       description: |
         Replaces all writable fields. Omitted optional fields are cleared,
-        except a dog's `cat_friendly`, which is kept.
-        Read-only fields in the body are ignored. `species` cannot change: a
-        different `species` fails with `409` and code `species_immutable`.
+        except `cat_friendly`, which is kept.
+        Read-only fields in the body are ignored.
 
         Weight can be given as `weight_kg` (number), as `weight` (string), or
         both:
@@ -644,9 +798,7 @@ paths:
         defaults to `false`, and may be `true` only if `neutered` is `false`.
         Violations are `400 validation_failed`. Setting `in_heat` to `true` on a
         checked-in dog whose room holds an intact male dog fails with `409
-        heat_conflict`; move one of the animals first.
-
-        Cats have no `in_heat` field; sending it for a cat is `400 validation_failed`.
+        heat_conflict`; move one of the dogs first.
 
         Owner: give either `owner_id` (an existing owner) or `owner` (name and
         phone), not both and not neither (`400 validation_failed`). An unknown
@@ -656,10 +808,10 @@ paths:
         When no owner has that phone number, a new owner is created from the
         inline details.
 
-        Changing an animal's owner leaves the previous owner in place, even
-        with no animals left.
+        Changing a dog's owner leaves the previous owner in place, even
+        with no dogs left.
 
-        A change to `dog_friendly` or `cat_friendly` on a checked-in animal that
+        A change to `cat_friendly` on a checked-in dog that
         would break the rule in its current room fails with
         `409 compatibility_conflict`.
       requestBody:
@@ -667,18 +819,18 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/AnimalInput'
+              $ref: '#/components/schemas/DogInput'
       responses:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '200':
-          description: The updated animal.
+          description: The updated dog.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Animal'
+                $ref: '#/components/schemas/Dog'
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
@@ -689,12 +841,12 @@ paths:
           $ref: '#/components/responses/Conflict'
     delete:
       tags:
-      - animals
-      operationId: deleteAnimal
-      summary: Remove an animal from the register
+      - dogs
+      operationId: deleteDog
+      summary: Remove a dog from the register
       description: |
-        An animal that is currently checked in cannot be deleted (`409`, code
-        `animal_checked_in`). Deleting an animal also deletes its visit history.
+        A dog that is currently checked in cannot be deleted (`409`, code
+        `animal_checked_in`). Deleting a dog also deletes its visit history.
       responses:
         '401':
           $ref: '#/components/responses/Unauthorized'
@@ -706,16 +858,108 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
-  /animals/{animal_id}/check-in:
+  /cats/{cat_id}:
     parameters:
-    - $ref: '#/components/parameters/AnimalId'
+    - $ref: '#/components/parameters/CatId'
+    get:
+      tags:
+      - cats
+      operationId: getCat
+      summary: Get a cat
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '200':
+          description: The cat.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cat'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags:
+      - cats
+      operationId: replaceCat
+      summary: Replace a cat's details
+      description: |
+        Replaces all writable fields. Omitted optional fields are cleared.
+        Read-only fields in the body are ignored.
+
+        Weight is given as `weight_g`, in whole grams from 1 to 120000. When it is
+        omitted or `null` the weight is unknown. `weight_kg` or `weight` on a cat is
+        `400 validation_failed`.
+
+        Owner: give either `owner_id` (an existing owner) or `owner` (name and
+        phone), not both and not neither (`400 validation_failed`). An unknown
+        `owner_id` is `422 unknown_owner`. An inline `owner` is matched to the
+        existing owner with the same phone number (see the API description),
+        and that owner is used as it is: the inline name does not change it.
+        When no owner has that phone number, a new owner is created from the
+        inline details.
+
+        Changing a cat's owner leaves the previous owner in place, even
+        with no cats left.
+
+        A change to `dog_friendly` on a checked-in cat that
+        would break the rule in its current room fails with
+        `409 compatibility_conflict`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CatInput'
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '200':
+          description: The updated cat.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Cat'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags:
+      - cats
+      operationId: deleteCat
+      summary: Remove a cat from the register
+      description: |
+        A cat that is currently checked in cannot be deleted (`409`, code
+        `animal_checked_in`). Deleting a cat also deletes its visit history.
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '204':
+          description: The cat was removed.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /dogs/{dog_id}/check-in:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
     post:
       tags:
       - visits
-      operationId: checkInAnimal
-      summary: Check an animal in
+      operationId: checkInDog
+      summary: Check a dog in
       description: |
-        Starts a new visit and places the animal in a cage. The request body is
+        Starts a new visit and places the dog in a cage. The request body is
         optional.
 
         Placement:
@@ -725,24 +969,24 @@ paths:
         - only `room_id` given: a cage in that room is chosen automatically.
         - neither given: a cage in any room is chosen automatically.
 
-        Automatic choice picks, among free cages the animal fits in (size and species), the smallest
+        Automatic choice picks, among free cages the dog fits in (size and species), the smallest
         size, then the room created earliest, then the lowest cage number.
 
         Errors, checked in this order:
 
         | status | code | when |
         |--------|------|------|
-        | `404` | `not_found` | the animal does not exist |
+        | `404` | `not_found` | the dog does not exist |
         | `400` | `invalid_placement` | `room_id` or `cage_id` does not exist, or the cage is not in `room_id` |
-        | `409` | `already_checked_in` | the animal has an open visit |
-        | `409` | `vaccination_missing` | the animal is not fully vaccinated |
-        | `409` | `cage_occupied` | the requested cage holds another animal |
-        | `409` | `cage_wrong_species` | the requested cage is restricted to the other species |
-        | `409` | `cage_too_small` | the animal does not fit the requested cage's size |
+        | `409` | `already_checked_in` | the dog has an open visit |
+        | `409` | `vaccination_missing` | the dog is not fully vaccinated |
+        | `409` | `cage_occupied` | the requested cage holds another dog |
+        | `409` | `cage_wrong_species` | the requested cage is restricted to another species |
+        | `409` | `cage_too_small` | the dog does not fit the requested cage's size |
         | `409` | `compatibility_conflict` | the requested cage's room would hold a dog and a cat that may not share a room |
         | `409` | `heat_conflict` | the requested cage's room breaks the heat rule |
-        | `409` | `room_full` | no free cage in `room_id` fits the animal |
-        | `409` | `no_cage_available` | no free cage anywhere fits the animal |
+        | `409` | `room_full` | no free cage in `room_id` fits the dog |
+        | `409` | `no_cage_available` | no free cage anywhere fits the dog |
       requestBody:
         required: false
         content:
@@ -766,17 +1010,76 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
-  /animals/{animal_id}/check-out:
+  /cats/{cat_id}/check-in:
     parameters:
-    - $ref: '#/components/parameters/AnimalId'
+    - $ref: '#/components/parameters/CatId'
     post:
       tags:
       - visits
-      operationId: checkOutAnimal
-      summary: Check an animal out
+      operationId: checkInCat
+      summary: Check a cat in
       description: |
-        Closes the animal's open visit. Fails with `409` and code
-        `not_checked_in` if the animal has no open visit.
+        Starts a new visit and places the cat in a cage. The request body is
+        optional.
+
+        Placement:
+
+        - `cage_id` given: that cage is used. If `room_id` is also given the cage
+          must be in that room.
+        - only `room_id` given: a cage in that room is chosen automatically.
+        - neither given: a cage in any room is chosen automatically.
+
+        Automatic choice picks, among free cages the cat fits in (size and species), the smallest
+        size, then the room created earliest, then the lowest cage number.
+
+        Errors, checked in this order:
+
+        | status | code | when |
+        |--------|------|------|
+        | `404` | `not_found` | the cat does not exist |
+        | `400` | `invalid_placement` | `room_id` or `cage_id` does not exist, or the cage is not in `room_id` |
+        | `409` | `already_checked_in` | the cat has an open visit |
+        | `409` | `vaccination_missing` | the cat is not fully vaccinated |
+        | `409` | `cage_occupied` | the requested cage holds another cat |
+        | `409` | `cage_wrong_species` | the requested cage is restricted to another species |
+        | `409` | `cage_too_small` | the cat does not fit the requested cage's size |
+        | `409` | `compatibility_conflict` | the requested cage's room would hold a dog and a cat that may not share a room |
+        | `409` | `room_full` | no free cage in `room_id` fits the cat |
+        | `409` | `no_cage_available` | no free cage anywhere fits the cat |
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckInInput'
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '201':
+          description: The visit that was started.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Visit'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /dogs/{dog_id}/check-out:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
+    post:
+      tags:
+      - visits
+      operationId: checkOutDog
+      summary: Check a dog out
+      description: |
+        Closes the dog's open visit. Fails with `409` and code
+        `not_checked_in` if the dog has no open visit.
       responses:
         '401':
           $ref: '#/components/responses/Unauthorized'
@@ -792,14 +1095,40 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
-  /animals/{animal_id}/visits:
+  /cats/{cat_id}/check-out:
     parameters:
-    - $ref: '#/components/parameters/AnimalId'
+    - $ref: '#/components/parameters/CatId'
+    post:
+      tags:
+      - visits
+      operationId: checkOutCat
+      summary: Check a cat out
+      description: |
+        Closes the cat's open visit. Fails with `409` and code
+        `not_checked_in` if the cat has no open visit.
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '200':
+          description: The visit that was closed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Visit'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /dogs/{dog_id}/visits:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
     get:
       tags:
       - visits
-      operationId: listAnimalVisits
-      summary: List an animal's visits
+      operationId: listDogVisits
+      summary: List a dog's visits
       description: Ordered by `checked_in_at` descending (most recent first).
       responses:
         '401':
@@ -819,14 +1148,41 @@ paths:
       parameters:
       - $ref: '#/components/parameters/Limit'
       - $ref: '#/components/parameters/Cursor'
-  /animals/{animal_id}/vaccinations:
+  /cats/{cat_id}/visits:
     parameters:
-    - $ref: '#/components/parameters/AnimalId'
+    - $ref: '#/components/parameters/CatId'
+    get:
+      tags:
+      - visits
+      operationId: listCatVisits
+      summary: List a cat's visits
+      description: Ordered by `checked_in_at` descending (most recent first).
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '200':
+          description: A page of the cat's visits.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisitPage'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Cursor'
+  /dogs/{dog_id}/vaccinations:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
     get:
       tags:
       - vaccinations
-      operationId: listAnimalVaccinations
-      summary: List an animal's vaccinations
+      operationId: listDogVaccinations
+      summary: List a dog's vaccinations
       description: All records, expired ones included, ordered by `administered_on` descending.
       responses:
         '401':
@@ -834,7 +1190,7 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '200':
-          description: The animal's vaccinations.
+          description: The dog's vaccinations.
           content:
             application/json:
               schema:
@@ -846,12 +1202,10 @@ paths:
     post:
       tags:
       - vaccinations
-      operationId: addAnimalVaccination
+      operationId: addDogVaccination
       summary: Record a vaccination
       description: |
-        `expires_on` must be after `administered_on`. The `type` must be one the
-        animal's species uses (dogs: `rabies`, `dhpp`, `bordetella`; cats:
-        `rabies`, `fvrcp`); any other is `400 validation_failed`.
+        `expires_on` must be after `administered_on`. The `type` must be one of `rabies`, `dhpp`, `bordetella`; any other is `400 validation_failed`.
       requestBody:
         required: true
         content:
@@ -873,14 +1227,66 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
-  /animals/{animal_id}/vaccinations/{vaccination_id}:
+  /cats/{cat_id}/vaccinations:
     parameters:
-    - $ref: '#/components/parameters/AnimalId'
+    - $ref: '#/components/parameters/CatId'
+    get:
+      tags:
+      - vaccinations
+      operationId: listCatVaccinations
+      summary: List a cat's vaccinations
+      description: All records, expired ones included, ordered by `administered_on` descending.
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '200':
+          description: The cat's vaccinations.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Vaccination'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags:
+      - vaccinations
+      operationId: addCatVaccination
+      summary: Record a vaccination
+      description: |
+        `expires_on` must be after `administered_on`. The `type` must be one of `rabies`, `fvrcp`; any other is `400 validation_failed`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VaccinationInput'
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '201':
+          description: The recorded vaccination.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Vaccination'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /dogs/{dog_id}/vaccinations/{vaccination_id}:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
     - $ref: '#/components/parameters/VaccinationId'
     delete:
       tags:
       - vaccinations
-      operationId: deleteAnimalVaccination
+      operationId: deleteDogVaccination
       summary: Delete a vaccination record
       description: Deleting a record does not affect a visit that is already open.
       responses:
@@ -892,22 +1298,41 @@ paths:
           description: The record was deleted.
         '404':
           $ref: '#/components/responses/NotFound'
-  /animals/{animal_id}/move:
+  /cats/{cat_id}/vaccinations/{vaccination_id}:
     parameters:
-    - $ref: '#/components/parameters/AnimalId'
+    - $ref: '#/components/parameters/CatId'
+    - $ref: '#/components/parameters/VaccinationId'
+    delete:
+      tags:
+      - vaccinations
+      operationId: deleteCatVaccination
+      summary: Delete a vaccination record
+      description: Deleting a record does not affect a visit that is already open.
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '204':
+          description: The record was deleted.
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /dogs/{dog_id}/move:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
     post:
       tags:
       - rooms
-      operationId: moveAnimal
-      summary: Move a checked-in animal to another cage
+      operationId: moveDog
+      summary: Move a checked-in dog to another cage
       description: |
-        Moves the animal to `cage_id`. The visit stays open and its `cage_id` and
-        `room_id` are updated. Moving an animal to the cage it is already in
+        Moves the dog to `cage_id`. The visit stays open and its `cage_id` and
+        `room_id` are updated. Moving a dog to the cage it is already in
         succeeds and changes nothing.
 
         Errors: `404 not_found`, `400 invalid_placement`, `409 not_checked_in`,
         `409 cage_occupied`, `409 cage_wrong_species`, `409 cage_too_small`, `409 compatibility_conflict`, `409 heat_conflict`, checked
-        in that order. An animal in its own room is not in conflict with itself.
+        in that order. A dog in its own room is not in conflict with itself.
       requestBody:
         required: true
         content:
@@ -931,16 +1356,55 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
-  /animals/{animal_id}/location:
+  /cats/{cat_id}/move:
     parameters:
-    - $ref: '#/components/parameters/AnimalId'
+    - $ref: '#/components/parameters/CatId'
+    post:
+      tags:
+      - rooms
+      operationId: moveCat
+      summary: Move a checked-in cat to another cage
+      description: |
+        Moves the cat to `cage_id`. The visit stays open and its `cage_id` and
+        `room_id` are updated. Moving a cat to the cage it is already in
+        succeeds and changes nothing.
+
+        Errors: `404 not_found`, `400 invalid_placement`, `409 not_checked_in`,
+        `409 cage_occupied`, `409 cage_wrong_species`, `409 cage_too_small`, `409 compatibility_conflict`, checked
+        in that order. A cat in its own room is not in conflict with itself.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveInput'
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '200':
+          description: The open visit, after the move.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Visit'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /dogs/{dog_id}/location:
+    parameters:
+    - $ref: '#/components/parameters/DogId'
     get:
       tags:
       - rooms
-      operationId: getAnimalLocation
-      summary: Where is this animal right now?
+      operationId: getDogLocation
+      summary: Where is this dog right now?
       description: |
-        Returns the room and cage of a checked-in animal. An animal that is not
+        Returns the room and cage of a checked-in dog. A dog that is not
         checked in has no location: this returns `409` with code `not_checked_in`.
       responses:
         '401':
@@ -948,7 +1412,33 @@ paths:
         '403':
           $ref: '#/components/responses/Forbidden'
         '200':
-          description: The animal's location.
+          description: The dog's location.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Location'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /cats/{cat_id}/location:
+    parameters:
+    - $ref: '#/components/parameters/CatId'
+    get:
+      tags:
+      - rooms
+      operationId: getCatLocation
+      summary: Where is this cat right now?
+      description: |
+        Returns the room and cage of a checked-in cat. A cat that is not
+        checked in has no location: this returns `409` with code `not_checked_in`.
+      responses:
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '200':
+          description: The cat's location.
           content:
             application/json:
               schema:
@@ -1050,18 +1540,17 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
-  /animals/{animal_id}/heat:
+  /dogs/{dog_id}/heat:
     parameters:
-    - $ref: '#/components/parameters/AnimalId'
+    - $ref: '#/components/parameters/DogId'
     put:
       tags:
-      - animals
-      operationId: setAnimalHeat
+      - dogs
+      operationId: setDogHeat
       summary: Set whether a female dog is in heat
       description: |
         Shortcut for the front desk. Same rules as `in_heat` on
-        `PUT /animals/{animal_id}`, except that calling it for a male dog or for a
-        cat fails with `409` and code `not_applicable` instead of `400`.
+        `PUT /dogs/{dog_id}`, except that calling it for a male dog fails with `409` and code `not_applicable` instead of `400`.
       requestBody:
         required: true
         content:
@@ -1078,7 +1567,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Animal'
+                $ref: '#/components/schemas/Dog'
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
@@ -1124,8 +1613,14 @@ components:
       required: true
       schema:
         type: string
-    AnimalId:
-      name: animal_id
+    DogId:
+      name: dog_id
+      in: path
+      required: true
+      schema:
+        type: string
+    CatId:
+      name: cat_id
       in: path
       required: true
       schema:
@@ -1173,7 +1668,7 @@ components:
             type: urn:kennel:problem:not_found
             title: Not found
             status: 404
-            detail: animal 3f2a not found
+            detail: dog 3f2a not found
             code: not_found
     Conflict:
       description: The request conflicts with the current state.
@@ -1185,7 +1680,7 @@ components:
             type: urn:kennel:problem:already_checked_in
             title: Already checked in
             status: 409
-            detail: animal 3f2a is already checked in
+            detail: dog 3f2a is already checked in
             code: already_checked_in
     Unprocessable:
       description: The request is well-formed but its values contradict each other.
@@ -1243,7 +1738,8 @@ components:
       type: object
       required:
       - id
-      - animal_id
+      - dog_id
+      - cat_id
       - checked_in_at
       - checked_out_at
       - dropped_off_by
@@ -1253,8 +1749,15 @@ components:
         id:
           type: string
           readOnly: true
-        animal_id:
-          type: string
+        dog_id:
+          type:
+          - string
+          - 'null'
+          readOnly: true
+        cat_id:
+          type:
+          - string
+          - 'null'
           readOnly: true
         checked_in_at:
           type: string
@@ -1306,7 +1809,8 @@ components:
       type: object
       required:
       - id
-      - animal_id
+      - dog_id
+      - cat_id
       - type
       - administered_on
       - expires_on
@@ -1315,8 +1819,15 @@ components:
         id:
           type: string
           readOnly: true
-        animal_id:
-          type: string
+        dog_id:
+          type:
+          - string
+          - 'null'
+          readOnly: true
+        cat_id:
+          type:
+          - string
+          - 'null'
           readOnly: true
         type:
           $ref: '#/components/schemas/VaccineType'
@@ -1383,7 +1894,8 @@ components:
       - number
       - size
       - species
-      - animal_id
+      - dog_id
+      - cat_id
       properties:
         id:
           type: string
@@ -1395,7 +1907,12 @@ components:
           $ref: '#/components/schemas/CageSize'
         species:
           $ref: '#/components/schemas/CageSpecies'
-        animal_id:
+        dog_id:
+          type:
+          - string
+          - 'null'
+          description: The animal in the cage, or `null` if free.
+        cat_id:
           type:
           - string
           - 'null'
@@ -1455,14 +1972,21 @@ components:
     Location:
       type: object
       required:
-      - animal_id
+      - dog_id
+      - cat_id
       - room_id
       - room_name
       - cage_id
       - cage_number
       properties:
-        animal_id:
-          type: string
+        dog_id:
+          type:
+          - string
+          - 'null'
+        cat_id:
+          type:
+          - string
+          - 'null'
         room_id:
           type: string
         room_name:
@@ -1547,7 +2071,7 @@ components:
                 minimum: 1
               code:
                 type: string
-                description: The code `POST /animals` would have answered with.
+                description: The code `POST /dogs` and `POST /cats` would have answered with.
               detail:
                 type: string
     Credentials:
@@ -1591,7 +2115,8 @@ components:
     AuditEntity:
       type: string
       enum:
-      - animal
+      - dog
+      - cat
       - owner
       - login
       - vaccination
@@ -1656,11 +2181,6 @@ components:
           - string
           - 'null'
           description: Pass as `cursor` to get the next page. `null` on the last page.
-    Species:
-      type: string
-      enum:
-      - dog
-      - cat
     CageSpecies:
       type: string
       enum:
@@ -1671,14 +2191,10 @@ components:
       type: object
       additionalProperties: false
       required:
-      - species
       - name
       - sex
       - neutered
       properties:
-        species:
-          type: string
-          const: dog
         name:
           type: string
           minLength: 1
@@ -1740,14 +2256,10 @@ components:
       type: object
       additionalProperties: false
       required:
-      - species
       - name
       - sex
       - neutered
       properties:
-        species:
-          type: string
-          const: cat
         name:
           type: string
           minLength: 1
@@ -1768,22 +2280,13 @@ components:
         neutered:
           type: boolean
           description: Spayed or neutered.
-        weight_kg:
+        weight_g:
           type:
-          - number
+          - integer
           - 'null'
-          exclusiveMinimum: 0
-          maximum: 120
-          description: Body weight in kilograms.
-        weight:
-          type:
-          - string
-          - 'null'
-          pattern: ^[0-9]+(\.[0-9]+)? ?(kg|lb|lbs)$
-          examples:
-          - 12.5kg
-          - 27 lb
-          description: Body weight with unit. Converted value must be within the `weight_kg` bounds.
+          minimum: 1
+          maximum: 120000
+          description: Body weight in whole grams.
         owner:
           $ref: '#/components/schemas/Owner'
         owner_id:
@@ -1797,20 +2300,10 @@ components:
           type: boolean
           default: false
           description: Defaults to `false`. Omitting it on `PUT` resets it to `false`.
-    AnimalInput:
-      oneOf:
-      - $ref: '#/components/schemas/DogInput'
-      - $ref: '#/components/schemas/CatInput'
-      discriminator:
-        propertyName: species
-        mapping:
-          dog: '#/components/schemas/DogInput'
-          cat: '#/components/schemas/CatInput'
     Dog:
       type: object
       required:
       - id
-      - species
       - name
       - breed
       - birth_date
@@ -1831,9 +2324,6 @@ components:
         id:
           type: string
           readOnly: true
-        species:
-          type: string
-          const: dog
         name:
           type: string
         breed:
@@ -1885,11 +2375,11 @@ components:
         vaccinated:
           type: boolean
           readOnly: true
-          description: True when the animal is fully vaccinated as of today (UTC).
+          description: True when the dog is fully vaccinated as of today (UTC).
         checked_in:
           type: boolean
           readOnly: true
-          description: True while the animal has an open visit.
+          description: True while the dog has an open visit.
         created_at:
           type: string
           format: date-time
@@ -1902,15 +2392,13 @@ components:
       type: object
       required:
       - id
-      - species
       - name
       - breed
       - birth_date
       - sex
       - neutered
       - dog_friendly
-      - weight_kg
-      - weight
+      - weight_g
       - owner
       - owner_id
       - notes
@@ -1922,9 +2410,6 @@ components:
         id:
           type: string
           readOnly: true
-        species:
-          type: string
-          const: cat
         name:
           type: string
         breed:
@@ -1942,20 +2427,11 @@ components:
           type: boolean
         dog_friendly:
           type: boolean
-        weight_kg:
+        weight_g:
           type:
-          - number
+          - integer
           - 'null'
-          description: |
-            Body weight in kilograms, rounded to one decimal place (half away
-            from zero). `null` when unknown.
-        weight:
-          type:
-          - string
-          - 'null'
-          examples:
-          - 12.5kg
-          description: '`weight_kg` formatted as `<value>kg` with one decimal.'
+          description: Body weight in whole grams. `null` when unknown.
         owner:
           $ref: '#/components/schemas/Owner'
           description: The owner's current name and phone.
@@ -1968,11 +2444,11 @@ components:
         vaccinated:
           type: boolean
           readOnly: true
-          description: True when the animal is fully vaccinated as of today (UTC).
+          description: True when the cat is fully vaccinated as of today (UTC).
         checked_in:
           type: boolean
           readOnly: true
-          description: True while the animal has an open visit.
+          description: True while the cat has an open visit.
         created_at:
           type: string
           format: date-time
@@ -1981,16 +2457,7 @@ components:
           type: string
           format: date-time
           readOnly: true
-    Animal:
-      oneOf:
-      - $ref: '#/components/schemas/Dog'
-      - $ref: '#/components/schemas/Cat'
-      discriminator:
-        propertyName: species
-        mapping:
-          dog: '#/components/schemas/Dog'
-          cat: '#/components/schemas/Cat'
-    AnimalPage:
+    DogPage:
       type: object
       required:
       - items
@@ -1999,7 +2466,22 @@ components:
         items:
           type: array
           items:
-            $ref: '#/components/schemas/Animal'
+            $ref: '#/components/schemas/Dog'
+        next_cursor:
+          type:
+          - string
+          - 'null'
+          description: Pass as `cursor` to get the next page. `null` on the last page.
+    CatPage:
+      type: object
+      required:
+      - items
+      - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Cat'
         next_cursor:
           type:
           - string
@@ -2031,10 +2513,9 @@ components:
           description: Machine-readable code. One of `validation_failed`, `not_found`, `already_checked_in`,
             `not_checked_in`, `animal_checked_in`, `vaccination_missing`, `invalid_cursor`, `invalid_placement`,
             `cage_occupied`, `cage_too_small`, `room_full`, `no_cage_available`, `room_name_taken`, `room_occupied`,
-            `weight_mismatch`, `heat_conflict`, `not_applicable`, `cage_wrong_species`, `species_immutable`, `unknown_owner`, `phone_taken`,
-            `owner_has_animals`, `too_many_lines`, `unauthorized`,
-            `forbidden`, `invalid_credentials`, `username_taken`,
-            `compatibility_conflict`.
+            `weight_mismatch`, `heat_conflict`, `not_applicable`, `cage_wrong_species`, `unknown_owner`,
+            `phone_taken`, `owner_has_animals`, `too_many_lines`, `unauthorized`, `forbidden`, `invalid_credentials`,
+            `username_taken`, `compatibility_conflict`.
         missing:
           type: array
           items:

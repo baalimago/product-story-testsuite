@@ -42,32 +42,49 @@ The run is meant to look like real development on one codebase. Every
 version starts from the previous version's workspace, so the agent always
 adapts its own earlier code. psts only replaces the two files in `SPEC/`
 and `TASK.md` (and removes the last `REPORT.md`); everything else is the
-agent's. The old spec is in the workspace's git history, and if the agent
-wants to keep copies of old specs elsewhere in the workspace, that is up to
-it.
+agent's. The agent is given nothing else: no earlier spec, no history, no
+notes. Whether it uses version control, keeps copies of old specs or
+leaves itself notes in the workspace is up to it. psts keeps its own
+record of every step in `history.git`, beside the workspace, where the
+agent cannot see it; a `.git` folder the agent makes in its workspace is
+left alone and is not part of that record.
 
-How much the agent remembers is `-session`. Each turn runs in a new
-container, but the harness's own state folder (settings, its own memory
-files) is kept for the whole run (`StateDir` in the harness's `Spec`, kept as
-`agent-state/` in the results); what `-session` decides is whether a turn
-continues the previous conversation (`Turn.Resume`; `--continue` for
-Claude Code):
+How much the agent remembers is `-session` and `-state`. Each turn runs
+in a new container. `-session` decides whether a turn continues the
+previous conversation (`Turn.Resume`; `--continue` for Claude Code):
 
 | `-session` | A new conversation | What the agent knows of earlier versions |
 |------------|--------------------|-------------------------------------------|
-| `major` (default) | at every major release: 1.0.0, 2.0.0, 3.0.0 | within a major, everything; across one, only the code, git history and any notes it left in the workspace |
-| `version` | at every spec version | only the code, git history and its notes |
+| `version` (default) | at every spec version | only the code, git history and any notes it left in the workspace |
+| `major` | at every major release: 1.0.0, 2.0.0, 3.0.0 | within a major, everything; across one, only the code, git history and its notes |
 | `run` | once, at 1.0.0 | everything it did, until the harness compacts its context |
 | `turn` | at every turn, fix rounds too | only the workspace |
 
 Fix rounds continue their version's conversation, except with `turn`.
 
+`-state` decides what a new session finds in the harness's own state
+folder (`state_dir` in `harness.json`: settings, its own memory files, the
+transcripts of earlier sessions):
+
+| `-state` | A new session starts with | The situation it stands for |
+|----------|---------------------------|-----------------------------|
+| `fresh` (default) | an empty folder | a new developer joins at every session and is handed the workspace, nothing else |
+| `kept` | the folder as the session before left it | the same developer comes back, with whatever the harness chose to remember |
+
+Either way the results keep every session's folder: `agent-state/<first
+turn of the session>/` with `fresh`, one `agent-state/` with `kept`. Runs
+with different `-state` values are separate groups in `psts report`.
+
+The agent's image has `git` installed and the workspace is the agent's to
+organise. Nothing in the prompt suggests using it, or leaving notes.
+
 With one session for the whole run, the first real runs ended 3.0.0 at 160k
 to 190k tokens of context: the whole story fit, so the agent never had to
-find its way around its own code again. `major` is the default: minor
-releases follow each other closely, but a major comes after time away,
-when nobody remembers the details and the code has to be read again. That
-re-reading is part of the measured cost.
+find its way around its own code again. `version` is the default: every
+release starts from the code alone, as for someone who did not write it,
+so the code has to be read again each time. That re-reading is part of the
+measured cost, and it is where a codebase that is easy to find one's way
+around pays off.
 Runs with different `-session` values are separate groups in
 `psts report`.
 
@@ -153,7 +170,15 @@ listed back through their owners for their ids. The seed lands on what
 the version's tests left and nothing else: earlier benchmarks' data is
 gone (see the database above). Then it runs the scenarios one at a time: a
 warm-up (`-bench-warmup`, 3s), then a constant arrival rate (`-bench-rate`,
-200 req/s) for `-bench-duration` (10s).
+50 req/s) for `-bench-duration` (10s).
+
+The rate is set low on purpose. With 2 CPUs each for the service and the
+database, 50 req/s leaves about 40 ms of CPU per request before either is
+saturated. Well-built services measured 1 to 7 ms per request, so they
+pass with room to spare whatever their constant factors; what fails is
+work that grows with the data, such as scanning every row per request.
+At 200 req/s the room was about 8 ms, and the gate decided between
+services a factor of two apart.
 
 Every benchmarked version runs `mixed`, an even mix of the requests of
 every scenario so far. A full benchmark runs each scenario on its own as
@@ -259,8 +284,9 @@ Results go to `results/<language>-<harness>-<time>/` (`-out`):
 | `model-calls.jsonl` | one line per model call: path, status, tokens, time. No content. |
 | `reports/<v>-r<round>.md`, `.json` | every test report the agent got, and the full summary |
 | `logs/<v>-r<round>-agent.log` | the harness's output |
-| `workspace/` | the agent's git repo, one commit per step and a tag per version (the code as it stood when that version was done) |
-| `agent-state/` | the harness's own state over the run: for Claude Code, the session transcripts and settings |
+| `workspace/` | the agent's working folder as the run left it |
+| `history.git/` | psts's record of the workspace as a git repository: one commit per step and a tag per version (the code as it stood when that version was done). Read it with `git --git-dir=history.git log`. Runs made before 2026-12-03 have it inside `workspace/` instead |
+| `agent-state/` | the harness's own state: for Claude Code, the session transcripts, memory files and settings. One folder per session with `-state fresh`, one for the run with `-state kept` |
 
 To read the code a run produced:
 
@@ -311,7 +337,7 @@ no cost at all rather than a partial one: add the model to the price file.
 | --- | --- |
 | The suite (tests, future specs) | Only `workspace/` and the run's own `agent-state/` are mounted into the agent's container. |
 | Other runs | One workspace per run; nothing is shared between containers. |
-| The grader | Grading runs in separate containers after the agent has stopped, on a copy of the workspace without `.git`. |
+| The grader | Grading runs in separate containers after the agent has stopped, on a copy of the workspace without any `.git`. |
 | Credentials | The agent gets a dummy. The real API key or subscription token (`-auth`) is read from the host environment by the meter only. |
 | The internet | Not yet restricted: the agent container has normal egress (it needs package registries). An allowlisting egress proxy is open work. |
 
