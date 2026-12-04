@@ -8,14 +8,17 @@ STATICCHECK := GOTOOLCHAIN=$(shell $(GO) env GOVERSION) go run honnef.co/go/tool
 BUILD_DIR := .build
 BIN := $(BUILD_DIR)/psts
 
-# VERSION is the release version reported by 'psts version'. Release
-# pipelines override it; development builds keep the -dev suffix.
-VERSION ?= 0.1.0-dev
-LDFLAGS := -s -w -X github.com/baalimago/product-story-testsuite/internal/app.Version=$(VERSION)
+# VERSION is the most recent tag, e.g. v1.0.0; past the tag
+# v1.0.0-3-gabc1234 (three commits on, at abc1234), with -dirty for
+# uncommitted changes. It is go_away_boilerplate's BuildVersion: what
+# 'psts version' reports when the Go toolchain recorded no version itself
+# (a tree without .git).
+VERSION ?= $(shell git describe --tags --dirty 2>/dev/null)
+LDFLAGS := -s -w -X github.com/baalimago/go_away_boilerplate/pkg/cmd/version.BuildVersion=$(VERSION)
 
 GO_SOURCES := go.mod go.sum $(shell find . -path ./$(BUILD_DIR) -prune -o -name '*.go' -print)
 
-.PHONY: all build test lint fmt qa clean
+.PHONY: all build test lint fmt qa clean site deploy
 
 all: qa
 
@@ -23,6 +26,15 @@ build: $(BIN)
 
 $(BIN): $(GO_SOURCES)
 	$(GO) build -trimpath -ldflags '$(LDFLAGS)' -o $@ .
+
+# site — the leaderboard page in site/, from the archive in leaderboard/.
+site: build
+	$(BIN) site
+
+# deploy — build psts and the page, then publish the page to Wasmer Edge
+# (wasmer.toml, app.yaml). Needs 'wasmer login'.
+deploy: site
+	wasmer deploy --non-interactive --publish-package --bump
 
 # test — the Go tests of the suite itself, including the spec lint
 # (internal/speclint).

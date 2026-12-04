@@ -80,3 +80,12 @@ dark mode; with several models in view, lines are dashed by model.
 
 Source: `internal/site` (`assets/` holds the template, CSS and the chart
 script).
+
+
+## Publishing
+
+`make deploy` builds psts, builds the page from the archive and publishes
+`site/` to Wasmer Edge as the app in `app.yaml`, served by
+`wasmer/static-web-server` (`wasmer.toml`). It needs the `wasmer` CLI and
+`wasmer login`. Each deploy publishes the package with its patch version
+bumped, which rewrites `version` in `wasmer.toml`.

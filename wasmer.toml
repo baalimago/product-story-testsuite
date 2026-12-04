@@ -1,0 +1,17 @@
+# The leaderboard page as a Wasmer package: the built site/ folder behind
+# a static web server. Deployed by 'make deploy' (see docs/SITE.md).
+[package]
+name = "baalimago/product-story-testsuite"
+version = "0.1.0"
+description = "Product Story Testsuite: the leaderboard page"
+
+[dependencies]
+"wasmer/static-web-server" = "^1"
+
+[fs]
+"/public" = "site"
+
+[[command]]
+name = "script"
+module = "wasmer/static-web-server:webserver"
+runner = "https://webc.org/runner/wasi"

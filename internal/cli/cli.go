@@ -4,14 +4,13 @@ package cli
 
 import (
 	"context"
-	"flag"
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/baalimago/go_away_boilerplate/pkg/cmd"
+	"github.com/baalimago/go_away_boilerplate/pkg/cmd/version"
 
 	"github.com/baalimago/product-story-testsuite/cmd/grade"
 	"github.com/baalimago/product-story-testsuite/cmd/report"
@@ -36,11 +35,12 @@ func Run(ctx context.Context, args []string) int {
 
 // Commands is the command tree, man page included.
 func Commands(name string) map[string]cmd.Command {
+	version.Name = name
 	commands := map[string]cmd.Command{
 		"grade|g":   grade.Command(),
 		"report|r":  report.Command(),
 		"site|s":    site.Command(),
-		"version|v": versionCommand{},
+		"version|v": version.Command(),
 	}
 	commands["man"] = cmd.NewManCommand(cmd.ManCommandConfig{
 		Installer: func() (cmd.ManInstaller, error) {
@@ -93,19 +93,3 @@ func manVersion() string {
 	}
 	return "v" + strings.TrimPrefix(app.Version, "v")
 }
-
-type versionCommand struct{}
-
-func (versionCommand) Setup(context.Context) error { return nil }
-
-func (versionCommand) Run(context.Context) error {
-	_, err := fmt.Println(app.VersionLine())
-	return err
-}
-
-func (versionCommand) Help() string     { return "version. Prints the psts version." }
-func (versionCommand) Describe() string { return "print the version" }
-
-var versionFlags = flag.NewFlagSet("version", flag.ContinueOnError)
-
-func (versionCommand) Flagset() *flag.FlagSet { return versionFlags }

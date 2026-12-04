@@ -1,0 +1,5 @@
+kind: wasmer.io/App.v0
+name: product-story-testsuite
+owner: baalimago
+package: .
+app_id: da_2OPIqt7UwP3P
