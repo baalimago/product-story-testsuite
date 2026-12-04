@@ -19,17 +19,22 @@ const harnessName = h => h === 'claude-code' ? 'Claude Code' : h;
 const runDate = r => new Date(r.started).toLocaleString('en-GB', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC'});
 const GLYPH = {first: '✓', slow: '⏱', failed: '✕', none: ''};
 const STATUS = {first: 'passed on the first try', fixed: 'passed after fix rounds', slow: 'tests pass, too slow under load', failed: 'tests still failing', none: 'not reached'};
+const pct = v => num(v) + '%';
 const METRICS = {
-  cum: {fmt: money, axis: v => '$' + num(v)},
-  c: {fmt: money, axis: v => '$' + num(v)},
-  t: {fmt: tok, axis: tok},
-  m: {fmt: v => num(v) + ' min', axis: v => num(v)},
+  cum: {fmt: tok, axis: tok, note: 'Tokens through the meter so far, every release and fix round: input, output and cache tokens.'},
+  c: {fmt: money, axis: v => '$' + num(v), note: 'What the harness reported for the release, in dollars at list price.'},
+  t: {fmt: tok, axis: tok, note: 'Tokens through the meter for the release, fix rounds included.'},
+  m: {fmt: v => num(v) + ' min', axis: v => num(v), note: 'Wall time the agent worked on the release.'},
+  b: {fmt: v => num(v) + ' s', axis: v => num(v) + ' s', note: 'Seconds the release took to build in a fresh container, every round counted: compile time, not agent time. The table below has the minutes per run.'},
+  loc: {fmt: v => Math.round(v).toLocaleString('en') + ' lines', axis: tok, note: 'Source lines that are not blank or only a comment, the agent\'s own tests included.'},
+  ch: {fmt: v => Math.round(v).toLocaleString('en') + ' lines', axis: tok, note: 'Lines added plus removed since the release before.'},
+  sim: {fmt: pct, axis: pct, note: 'How alike the runs of one language are at each release: mean over all pairs. Needs two runs.'},
   mem: {fmt: v => num(v) + ' MiB', axis: v => num(v)},
   p99: {fmt: v => num(v) + ' ms', axis: v => num(v)},
 };
 const runs = (D.runs || []).map(r => {
   let sum = 0;
-  r.cum = r.cells.map(c => c.s === 'none' ? null : (sum += c.c));
+  r.cum = r.cells.map(c => c.s === 'none' ? null : (sum += c.t));
   return r;
 });
 const tracks = D.tracks || [];
@@ -72,6 +77,7 @@ function entriesOf(rs) {
     e.cost = mean(done.map(r => r.cost));
     e.tokens = mean(done.map(r => r.tokens));
     e.hours = mean(done.map(r => r.hours));
+    e.fix = mean(done.map(r => r.fix));
     e.per = e.passed ? e.cost / e.passed : null;
     return e;
   });
@@ -91,18 +97,27 @@ function drawRank(es, V) {
   const box = $('board-rank');
   if (!es.length) { box.innerHTML = '<p class="empty">No runs match these filters.</p>'; $('lead-title').textContent = 'Leaderboard'; return; }
   const top = es[0];
-  $('lead-title').textContent = top.passed === null ? 'Leaderboard' :
+  // When every entry passes every release the bars would all be full:
+  // they show what a run costs instead, a mark per run.
+  const level = es.every(e => e.passed === null || e.passed === V);
+  const cmax = Math.max(...es.flatMap(e => e.done.map(r => r.cost)), 0) || 1;
+  $('lead-sub').textContent = level ? `Every run passed all ${V} releases, so the order is by cost. Bars are the mean spend of a run, with a mark per run.` :
+    'Releases passed, mean of complete runs. Ties go to the cheaper.';
+  $('lead-title').textContent = top.passed === null ? 'Leaderboard' : level && es.length > 1 ?
+    `${langName(top.lang)} on ${modelName(top.model)} is cheapest: ${money(top.cost)} a run` :
     `${langName(top.lang)} on ${modelName(top.model)} leads: ${num(top.passed)} of ${V} releases` + (top.done.length === 1 ? ' (1 run)' : '');
   let rank = 0;
   box.innerHTML = es.map(e => {
     const ok = e.passed !== null;
     if (ok) rank++;
-    const ticks = e.done.map(r => `<span class="tick" style="left:calc(${100 * r.passed / V}% - 1px)"></span>`).join('');
+    const at = r => level ? 100 * r.cost / cmax : 100 * r.passed / V;
+    const ticks = e.done.map(r => `<span class="tick" style="left:calc(${at(r)}% - 1px)"></span>`).join('');
+    const more = ok && level && e !== top && top.cost ? ` · +${Math.round(100 * (e.cost / top.cost - 1))}%` : '';
     return `<div class="rk" role="listitem">
       <span class="n">${ok ? rank : '–'}</span>
       <span class="who"><span class="sw s${slot(e.lang)}"></span>${esc(langName(e.lang))}<small>${esc(detail(e))}</small></span>
-      <span class="val">${ok ? `<b>${num(e.passed)}</b>/${V} · ${money(e.cost)} · ${e.done.length} run${e.done.length === 1 ? '' : 's'}` : 'stopped early'}</span>
-      <span class="track2" style="--n:${V}"><span class="fill s${slot(e.lang)}" style="width:${ok ? 100 * e.passed / V : 0}%"></span><span class="ticks"></span>${e.done.length > 1 ? ticks : ''}</span>
+      <span class="val">${ok ? (level ? `<b>${money(e.cost)}</b>${more} · ${tok(e.tokens)} tokens · ${num(e.passed)}/${V}` : `<b>${num(e.passed)}</b>/${V} · ${money(e.cost)}`) + ` · ${e.done.length} run${e.done.length === 1 ? '' : 's'}` : 'stopped early'}</span>
+      <span class="track2${level ? ' plain' : ''}" style="--n:${V}"><span class="fill s${slot(e.lang)}" style="width:${ok ? (level ? 100 * e.cost / cmax : 100 * e.passed / V) : 0}%"></span>${level ? '' : '<span class="ticks"></span>'}${e.done.length > 1 || level ? ticks : ''}</span>
     </div>`;
   }).join('');
 }
@@ -129,49 +144,72 @@ function tipAt(box, html, x, y) {
 }
 function hideTip(box) { const t = box.querySelector('.tip'); if (t) t.hidden = true; }
 
-// cost against distance
+// cost against the second measure: fix rounds when every run passed every
+// release (then distance says nothing), releases passed otherwise
 function drawScatter(rs, es, V) {
   const box = $('scatter');
   const W = box.clientWidth, H = box.clientHeight;
   box.innerHTML = '';
   if (!W || !rs.length) return;
-  const m = {l: 40, r: 16, t: 12, b: 42};
-  const xmax = niceMax(Math.max(...rs.map(r => r.cost)) * 1.05);
-  const x = v => m.l + v / xmax * (W - m.l - m.r), y = v => H - m.b - v / V * (H - m.t - m.b);
+  const level = rs.every(r => r.passed === V);
+  $('scatter-title').textContent = level ? 'Cost against fix rounds' : 'Cost against distance';
+  $('scatter-sub').textContent = level ? 'One dot per run. Left is cheaper, down needed fewer second tries.' : 'One dot per run. Up and left is better.';
+  const m = {l: 40, r: 16, t: 16, b: 42};
+  const costs = rs.map(r => r.cost), lo = Math.min(...costs), hi = Math.max(...costs);
+  // The axis covers the runs, not zero to the dearest: the differences are the point.
+  const stepX = niceMax((hi - lo || hi || 1) / 4);
+  const x0 = level ? Math.max(0, Math.floor(lo / stepX - 0.3) * stepX) : 0;
+  const x1 = level ? Math.ceil(hi / stepX + 0.3) * stepX : niceMax(hi * 1.05);
+  const yval = r => level ? r.fix : r.passed;
+  const ytop = level ? Math.max(4, Math.max(...rs.map(r => r.fix)) + 1) : V;
+  const x = v => m.l + (v - x0) / (x1 - x0) * (W - m.l - m.r), y = v => H - m.b - v / ytop * (H - m.t - m.b);
   const svg = el('svg', {viewBox: `0 0 ${W} ${H}`});
-  for (let k = 0; k <= 4; k++) {
-    const v = xmax * k / 4;
+  const nx = level ? Math.round((x1 - x0) / stepX) : 4;
+  for (let k = 0; k <= nx; k++) {
+    const v = x0 + (x1 - x0) * k / nx;
     el('line', {x1: x(v), x2: x(v), y1: m.t, y2: H - m.b, stroke: 'var(--rule2)'}, svg);
     el('text', {x: x(v), y: H - m.b + 17, 'text-anchor': 'middle'}, svg).textContent = '$' + num(v);
   }
-  const step = V > 10 ? 5 : 2;
-  for (let v = 0; v <= V; v += step) {
+  const step = level ? (ytop > 8 ? 2 : 1) : V > 10 ? 5 : 2;
+  for (let v = 0; v <= ytop; v += step) {
     el('line', {x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: v ? 'var(--rule2)' : 'var(--rule)'}, svg);
     el('text', {x: m.l - 8, y: y(v) + 4, 'text-anchor': 'end'}, svg).textContent = v;
   }
-  el('line', {x1: m.l, x2: W - m.r, y1: y(V), y2: y(V), stroke: 'var(--rule)', 'stroke-dasharray': '3 3'}, svg);
   el('text', {x: W - m.r, y: H - 6, 'text-anchor': 'end'}, svg).textContent = 'spend per run →';
-  el('text', {x: m.l + 4, y: y(V) - 6}, svg).textContent = 'all ' + V + ' releases';
+  if (level) el('text', {x: m.l + 4, y: m.t - 4}, svg).textContent = '↑ fix rounds in the run';
+  else {
+    el('line', {x1: m.l, x2: W - m.r, y1: y(V), y2: y(V), stroke: 'var(--rule)', 'stroke-dasharray': '3 3'}, svg);
+    el('text', {x: m.l + 4, y: y(V) - 6}, svg).textContent = 'all ' + V + ' releases';
+  }
+  // runs with the same numbers sit side by side, not on top of each other
+  const seen = {};
   rs.forEach(r => {
     const c = `var(--s${slot(r.lang)})`;
-    const d = el('circle', {cx: x(r.cost), cy: y(r.passed), r: 7, fill: r.complete ? c : 'var(--bg)', stroke: r.complete ? 'var(--bg)' : c, 'stroke-width': 2, tabindex: 0}, svg);
-    const show = () => tipAt(box, `<b>${esc(langName(r.lang))}</b><div class="row thin"><span>${esc(modelName(r.model))} · ${esc(harnessName(r.harness))} ${esc(r.hv)}</span></div><div class="row"><span>Releases passed</span><span>${r.passed}/${V}</span></div><div class="row"><span>Spend</span><span>${money(r.cost)}</span></div><div class="row thin"><span>${esc(runDate(r))} UTC${r.complete ? '' : ' · stopped'}</span></div>`, x(r.cost), y(r.passed));
+    const k = Math.round(x(r.cost) / 10) + '|' + yval(r), n = seen[k] = (seen[k] || 0) + 1;
+    const cx = x(r.cost), cy = y(yval(r)) - (n - 1) * 5;
+    const d = el('circle', {cx, cy, r: 7, fill: r.complete ? c : 'var(--bg)', stroke: r.complete ? 'var(--bg)' : c, 'stroke-width': 2, tabindex: 0}, svg);
+    const show = () => tipAt(box, `<b>${esc(langName(r.lang))}</b><div class="row thin"><span>${esc(modelName(r.model))} · ${esc(harnessName(r.harness))} ${esc(r.hv)}</span></div><div class="row"><span>Releases passed</span><span>${r.passed}/${V}</span></div><div class="row"><span>Fix rounds</span><span>${r.fix}</span></div><div class="row"><span>Spend</span><span>${money(r.cost)}</span></div><div class="row"><span>Tokens</span><span>${tok(r.tokens)}</span></div><div class="row thin"><span>${esc(runDate(r))} UTC${r.complete ? '' : ' · stopped'}</span></div>`, cx, cy);
     d.addEventListener('pointerenter', show); d.addEventListener('focus', show);
     d.addEventListener('pointerleave', () => hideTip(box)); d.addEventListener('blur', () => hideTip(box));
   });
-  // label each entry at its mean, nudged apart
-  const labs = es.filter(e => e.passed !== null).slice(0, 6).map(e => ({e, x: x(e.cost), y: y(e.passed)}));
-  labs.sort((a, b) => a.y - b.y);
-  for (let i = 1; i < labs.length; i++) if (Math.abs(labs[i].x - labs[i - 1].x) < 90 && labs[i].y - labs[i - 1].y < 15) labs[i].y = labs[i - 1].y + 15;
-  labs.forEach(l => {
-    const right = l.x < W - 110;
-    el('text', {x: l.x + (right ? 12 : -12), y: l.y - 9, 'text-anchor': right ? 'start' : 'end', class: 'lab'}, svg).textContent = shortLabel(l.e, es);
+  // a legend, since dots of one language spread out
+  const langsIn = uniq(rs.map(r => r.lang));
+  let lx = m.l + 4;
+  langsIn.forEach(l => {
+    el('circle', {cx: lx + 5, cy: H - 8, r: 5, fill: `var(--s${slot(l)})`}, svg);
+    const tx = el('text', {x: lx + 14, y: H - 4}, svg);
+    tx.textContent = langName(l);
+    lx += 26 + langName(l).length * 7;
   });
   box.appendChild(svg);
 }
 
 // through the story
 function series(e, metric) {
+  if (metric === 'sim') {
+    const s = (D.sims || {})[S.track + '|' + e.key];
+    return (tracks.find(t => t.key === S.track) || {versions: []}).versions.map((_, i) => s && s.mean[i] !== null && s.mean[i] !== undefined ? s.mean[i] : null);
+  }
   return (tracks.find(t => t.key === S.track) || {versions: []}).versions.map((_, i) => {
     const xs = e.done.map(r => metric === 'cum' ? r.cum[i] : metric === 'p99' ? r.cells[i].p99 : r.cells[i].s === 'none' ? null : r.cells[i][metric])
       .filter(v => v !== null && v !== undefined && !(metric === 'mem' && v === 0));
@@ -184,7 +222,9 @@ function drawLines(es) {
   box.innerHTML = '';
   if (!W || !t) return;
   const vers = t.versions, M = METRICS[S.metric];
-  const ss = es.filter(e => e.done.length).map(e => ({e, vals: series(e, S.metric)}));
+  $('lines-note').textContent = M.note || '';
+  const ss = es.filter(e => e.done.length).map(e => ({e, vals: series(e, S.metric)})).filter(s => s.vals.some(v => v !== null));
+  if (!ss.length && es.some(e => e.done.length)) { box.innerHTML = '<p class="empty">Not recorded for these runs: they were added without their workspace.</p>'; return; }
   if (!ss.length) { box.innerHTML = '<p class="empty">No complete runs match these filters.</p>'; return; }
   const narrow = W < 560;
   const models = uniq(ss.map(s => s.e.model));
@@ -255,6 +295,59 @@ function drawRuns(es) {
   box.innerHTML = h;
 }
 
+// the work and the code
+function stat(e, get, fmt) {
+  const xs = e.done.map(get).filter(v => v !== null && v !== undefined);
+  if (!xs.length) return '<td class="n">–</td>';
+  const range = xs.length > 1 ? ` title="${esc(fmt(Math.min(...xs)) + ' to ' + fmt(Math.max(...xs)) + ' over ' + xs.length + ' runs')}"` : '';
+  return `<td class="n"${range}>${esc(fmt(mean(xs)))}</td>`;
+}
+function drawWork(es, V) {
+  const who = e => `<td><span class="sw s${slot(e.lang)}"></span>${esc(shortLabel(e, es))}</td>`;
+  const int = v => Math.round(v).toLocaleString('en');
+  const code = k => r => r.code ? r.code[k] : null;
+  const live = es.filter(e => e.done.length);
+  const work = [
+    ['Tokens', r => r.tokens, tok], ['Spend', r => r.cost, money], ['Agent min', r => r.hours * 60, num], ['Build min', r => r.bm, num],
+    ['Fix rounds', r => r.fix, num], ['Clean first try', r => r.first, v => num(v) + '/' + V],
+    ['Tool calls', code('tools'), int], ['Test runs', code('testruns'), num], ['curl', code('curl'), num], ['Builds', code('builds'), num],
+    ['Crashes', r => r.crashes, num],
+  ];
+  const codes = [
+    ['Code lines', code('lines'), int], ['Lines changed', code('churn'), int], ['Tests written', code('tests'), int],
+    ['Tests, share of code', code('testshare'), pct], ['Dependencies', code('deps'), num], ['Files touched per release', code('touched'), num],
+    ['Rewrites', code('rewrites'), num], ['First release\'s code left', code('survival'), pct], ['Regressions', code('regressions'), num],
+    ['Similarity', null, pct],
+  ];
+  const table = (cols, id) => {
+    $(id).innerHTML = !live.length ? '' : `<thead><tr><th></th>${cols.map(c => `<th class="n">${esc(c[0])}</th>`).join('')}</tr></thead><tbody>` +
+      live.map(e => `<tr>${who(e)}${cols.map(c => {
+        if (c[1]) return stat(e, c[1], c[2]);
+        const s = (D.sims || {})[S.track + '|' + e.key], last = s ? s.mean.filter(v => v !== null && v !== undefined).pop() : undefined;
+        return `<td class="n">${last === undefined ? '–' : pct(last)}</td>`;
+      }).join('')}</tr>`).join('') + '</tbody>';
+  };
+  table(work, 'work'); table(codes, 'code');
+  $('code-note').textContent = live.some(e => e.done.some(r => r.code)) ?
+    'Clean first try: releases that passed the tests and the speed gate with no fix round. Test runs, curl and builds count the agent\'s own shell commands. Rewrites: releases that kept under 40% of the code before. Regressions: tests that passed at the end of one release and failed on the next one\'s first try.' :
+    'These runs were added without their workspace, so the code was not measured.';
+}
+
+// how alike
+function drawSims(es) {
+  const live = es.map(e => ({e, s: (D.sims || {})[S.track + '|' + e.key]})).filter(x => x.s && x.s.matrix);
+  if (!live.length) { $('sims').innerHTML = '<p class="empty">Needs two runs of the same language, model and harness, added with their workspace.</p>'; return; }
+  const byName = Object.fromEntries(runs.map(r => [r.name, r]));
+  $('sims').innerHTML = live.map(({e, s}) => {
+    const labs = s.runs.map((n, i) => 'Run ' + (i + 1));
+    const cell = v => v === null || v === undefined ? '<td class="n dim">·</td>' : `<td class="n" style="background:color-mix(in srgb, var(--s${slot(e.lang)}) ${Math.round(v * .7)}%, transparent)">${pct(v)}</td>`;
+    const last = s.mean.filter(v => v !== null && v !== undefined).pop();
+    return `<figure class="sim"><figcaption><span class="sw s${slot(e.lang)}"></span><b>${esc(shortLabel(e, es))}</b> ${pct(last)} on average at ${esc(s.at)}</figcaption>
+      <table class="data"><thead><tr><th></th>${labs.map(l => `<th class="n">${l}</th>`).join('')}</tr></thead><tbody>` +
+      s.matrix.map((row, i) => `<tr><td title="${esc(byName[s.runs[i]] ? runDate(byName[s.runs[i]]) + ' UTC' : s.runs[i])}">${labs[i]}</td>${row.map(cell).join('')}</tr>`).join('') + '</tbody></table></figure>';
+  }).join('');
+}
+
 // table view
 function drawTable(es, V) {
   let rank = 0;
@@ -271,7 +364,7 @@ function render() {
   const rs = view(), es = entriesOf(rs);
   const t = tracks.find(t => t.key === S.track), V = t ? t.versions.length : 0;
   $('f-count').textContent = `${rs.length} run${rs.length === 1 ? '' : 's'}`;
-  drawRank(es, V); drawScatter(rs, es, V); drawLines(es); drawRuns(es); drawTable(es, V);
+  drawRank(es, V); drawScatter(rs, es, V); drawLines(es); drawRuns(es); drawWork(es, V); drawSims(es); drawTable(es, V);
 }
 syncFilters();
 [['f-track', 'track'], ['f-model', 'model'], ['f-hv', 'hv'], ['f-lang', 'lang']].forEach(([id, k]) => {

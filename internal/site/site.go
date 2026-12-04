@@ -6,6 +6,11 @@ package site
 
 import (
 	"math"
+
+	"github.com/baalimago/product-story-testsuite/internal/analysis"
+	"github.com/baalimago/product-story-testsuite/internal/harness"
+	"github.com/baalimago/product-story-testsuite/internal/pricing"
+
 	"regexp"
 	"sort"
 	"strconv"
@@ -28,6 +33,31 @@ type Site struct {
 	Tracks    []Track   // newest first
 	Langs     []Lang
 	Runs      []Run
+	// Untested are the harnesses psts can drive that no run in the archive
+	// used, and RoundCost what three runs in every language cost on the
+	// newest track (the mean run of each language, times three, summed):
+	// what it would take to add one of them.
+	Untested  []string
+	RoundCost float64
+	// Combos are the frontier models on the harnesses that can reach them,
+	// without those the archive has runs of, each with what three runs in
+	// every language would cost: the newest story's measured tokens at the
+	// model's list price. CombosCost sums them.
+	Combos     []Combo
+	CombosCost float64
+	// Sims is how alike the runs of one entry are, by track and entry
+	// (Track, then "|", then language|model|harness|harness version).
+	Sims map[string]Sim
+}
+
+// Sim is the code similarity between the runs of one entry: per version of
+// the track the mean over all pairs (nil with fewer than two runs that
+// kept their analysis), and every pair at the last version that has one.
+type Sim struct {
+	Mean   []*float64   `json:"mean"`
+	At     string       `json:"at,omitempty"`
+	Runs   []string     `json:"runs,omitempty"`
+	Matrix [][]*float64 `json:"matrix,omitempty"`
 }
 
 // Release is one spec version of the story.
@@ -89,7 +119,37 @@ type Run struct {
 	Hours          float64   `json:"hours"`
 	Passed         int       `json:"passed"`
 	Streak         int       `json:"streak"`
+	Fix            int       `json:"fix"`   // fix rounds, summed
+	First          int       `json:"first"` // versions passing tests and speed gate at once
+	BuildMinutes   float64   `json:"bm"`
+	Crashes        int       `json:"crashes"`
+	Code           *Code     `json:"code,omitempty"`
 	Cells          []Cell    `json:"cells"`
+	mix            [4]int64  // tokens: input, output, cache write, cache read
+}
+
+// Combo is a harness with a model nobody has run it with yet.
+type Combo struct {
+	Harness, Model string
+	Cost           float64
+}
+
+// Code is what the run's workspace and agent logs measure, over the whole
+// run; absent for a run archived without them.
+type Code struct {
+	Lines        int      `json:"lines"`     // code lines at the last version
+	TestCases    int      `json:"tests"`     // test cases the agent wrote, at the last version
+	TestShare    float64  `json:"testshare"` // percent of code lines that are tests
+	Dependencies int      `json:"deps"`
+	Churn        int      `json:"churn"` // lines added plus removed, summed
+	ToolCalls    int      `json:"tools"`
+	TestRuns     int      `json:"testruns"`
+	HTTPProbes   int      `json:"curl"`
+	Builds       int      `json:"builds"`
+	Rewrites     int      `json:"rewrites"`
+	Regressions  int      `json:"regressions"`
+	Survival     *float64 `json:"survival"` // percent of the first version's lines still there
+	Touched      float64  `json:"touched"`  // source files touched per version after the first
 }
 
 // Cell is one version of one run. Status is "first" (passed on the first
@@ -102,8 +162,13 @@ type Cell struct {
 	Cost    float64  `json:"c"`
 	Tokens  int64    `json:"t"`
 	Minutes float64  `json:"m"`
+	Build   float64  `json:"b"` // seconds building, all rounds
 	MemMiB  float64  `json:"mem"`
 	P99     *float64 `json:"p99"`
+	// From the workspace, when the run kept its analysis: code lines at
+	// this version, and lines added plus removed since the one before.
+	Lines *int `json:"loc,omitempty"`
+	Churn *int `json:"ch,omitempty"`
 }
 
 // langOrder fixes each language's colour on every build.
@@ -182,12 +247,87 @@ func Build(d report.Data, releases []Release, now time.Time) Site {
 		}
 	}
 
+	groups := map[string][]analysis.Run{}
+	names := map[string][]string{}
+	trackOfGroup := map[string]*Track{}
 	for _, r := range d.Runs {
 		key, _ := trackOf(r)
-		s.Runs = append(s.Runs, buildRun(r, steps[r.Run], tracks[key]))
+		a := d.Analysis[r.Run]
+		run := buildRun(r, steps[r.Run], tracks[key], a)
+		s.Runs = append(s.Runs, run)
+		if len(a.Versions) > 0 {
+			k := key + "|" + strings.Join([]string{run.Lang, run.Model, run.Harness, run.HarnessVersion}, "|")
+			groups[k] = append(groups[k], a)
+			names[k] = append(names[k], r.Run)
+			trackOfGroup[k] = tracks[key]
+		}
+	}
+	s.Sims = map[string]Sim{}
+	for k, as := range groups {
+		if len(as) < 2 {
+			continue
+		}
+		s.Sims[k] = simOf(as, names[k], trackOfGroup[k].Versions)
 	}
 	sort.SliceStable(s.Runs, func(i, j int) bool { return s.Runs[i].Started.Before(s.Runs[j].Started) })
 	s.Setup = setupOf(newest)
+
+	used := map[string]bool{}
+	for _, r := range s.Runs {
+		used[r.Harness] = true
+	}
+	for _, h := range harness.Names() {
+		if !used[h] {
+			s.Untested = append(s.Untested, h)
+		}
+	}
+	if len(s.Tracks) > 0 {
+		sum, n := map[string]float64{}, map[string]int{}
+		mix := map[string]*[4]float64{}
+		for _, r := range s.Runs {
+			if r.Track == s.Tracks[0].Key && r.Complete {
+				sum[r.Lang] += r.Cost
+				n[r.Lang]++
+				if mix[r.Lang] == nil {
+					mix[r.Lang] = &[4]float64{}
+				}
+				for i, t := range r.mix {
+					mix[r.Lang][i] += float64(t)
+				}
+			}
+		}
+		// round is the tokens of three runs in every language.
+		var round [4]int64
+		for l, c := range sum {
+			s.RoundCost += 3 * c / float64(n[l])
+			for i, t := range mix[l] {
+				round[i] += int64(3 * t / float64(n[l]))
+			}
+		}
+		ran := map[string]bool{}
+		for _, r := range s.Runs {
+			ran[r.Harness+"|"+r.Model] = true
+		}
+		for _, name := range harness.Names() {
+			h, err := harness.Get(name)
+			if err != nil {
+				continue
+			}
+			seen := map[string]bool{}
+			for _, a := range h.Spec().Auth {
+				for _, m := range pricing.Frontier(a.Upstream) {
+					p, ok := pricing.Lookup(m)
+					if !ok || seen[m] || ran[name+"|"+m] {
+						continue
+					}
+					seen[m] = true
+					c := p.Estimate(round[0], round[1], round[2], round[3])
+					s.Combos = append(s.Combos, Combo{Harness: name, Model: m, Cost: c})
+					s.CombosCost += c
+				}
+			}
+		}
+	}
 	return s
 }
 
@@ -221,12 +361,47 @@ func trackOf(r results.Run) (string, string) {
 	return key, label
 }
 
-func buildRun(r results.Run, steps []results.Step, t *Track) Run {
+// simOf compares the runs of one entry at every version.
+func simOf(as []analysis.Run, names []string, versions []string) Sim {
+	out := Sim{Mean: make([]*float64, len(versions))}
+	for vi, ver := range versions {
+		m := make([][]*float64, len(as))
+		sum, n := 0.0, 0
+		for i := range as {
+			m[i] = make([]*float64, len(as))
+			a, okA := as[i].Find(ver)
+			for j := range as {
+				b, okB := as[j].Find(ver)
+				if !okA || !okB || i == j {
+					continue
+				}
+				v := round(100*analysis.Similarity(a, b), 1)
+				m[i][j] = &v
+				if i < j {
+					sum += v
+					n++
+				}
+			}
+		}
+		if n == 0 {
+			continue
+		}
+		mean := round(sum/float64(n), 1)
+		out.Mean[vi] = &mean
+		out.At, out.Runs, out.Matrix = ver, names, m
+	}
+	return out
+}
+
+func buildRun(r results.Run, steps []results.Step, t *Track, a analysis.Run) Run {
 	out := Run{
 		Name: r.Run, Started: r.Started, Track: t.Key, Lang: r.Language, Model: r.MainModel(), Harness: r.Harness,
 		HarnessVersion: harnessVersion(r.HarnessVersion), Complete: r.Stopped == "", Stopped: r.Stopped,
 		Cost: round(r.HarnessCostUSD, 2), Tokens: r.TokensTotal, Hours: round(r.AgentSeconds/3600, 2),
+		Crashes: r.ServiceCrashes, Code: codeOf(a),
+		mix: [4]int64{r.TokensInput, r.TokensOutput, r.TokensCacheWrite, r.TokensCacheRead},
 	}
+	build := 0.0
 	by := map[string]results.Version{}
 	for _, v := range r.Versions {
 		by[v.Version] = v
@@ -239,7 +414,17 @@ func buildRun(r results.Run, steps []results.Step, t *Track) Run {
 			continue
 		}
 		c := Cell{Fix: v.FixRounds, Cost: round(v.HarnessCostUSD, 3), Tokens: v.TokensTotal,
-			Minutes: round(v.AgentSeconds/60, 1), MemMiB: round(float64(v.ServicePeakMem)/(1<<20), 1)}
+			Minutes: round(v.AgentSeconds/60, 1), Build: round(v.BuildSeconds, 1),
+			MemMiB: round(float64(v.ServicePeakMem)/(1<<20), 1)}
+		build += v.BuildSeconds
+		out.Fix += v.FixRounds
+		if v.FirstTryGate {
+			out.First++
+		}
+		if av, ok := a.Find(ver); ok {
+			lines, churn := av.CodeLines, av.Added+av.Removed
+			c.Lines, c.Churn = &lines, &churn
+		}
 		for _, b := range v.Bench {
 			if b.Scenario == "mixed" {
 				p := round(b.P99Ms, 2)
@@ -266,7 +451,43 @@ func buildRun(r results.Run, steps []results.Step, t *Track) Run {
 		}
 		out.Cells = append(out.Cells, c)
 	}
+	out.BuildMinutes = round(build/60, 1)
 	return out
+}
+
+// codeOf sums up a run's analysis; nil when there is none.
+func codeOf(a analysis.Run) *Code {
+	last, ok := a.Last()
+	if !ok {
+		return nil
+	}
+	c := &Code{Lines: last.CodeLines, TestCases: last.TestCases, Dependencies: last.Dependencies}
+	if last.CodeLines > 0 {
+		c.TestShare = round(100*float64(last.TestLines)/float64(last.CodeLines), 1)
+	}
+	touched := 0
+	for i, v := range a.Versions {
+		c.Churn += v.Added + v.Removed
+		c.ToolCalls += v.ToolCalls
+		c.TestRuns += v.TestRuns
+		c.HTTPProbes += v.HTTPProbes
+		c.Builds += v.Builds
+		c.Regressions += v.Regressions
+		if v.Rewrite {
+			c.Rewrites++
+		}
+		if i > 0 {
+			touched += v.FilesTouched
+		}
+	}
+	if n := len(a.Versions); n > 1 {
+		c.Touched = round(float64(touched)/float64(n-1), 1)
+		if s := a.Versions[0].Survival; !math.IsNaN(s) {
+			p := round(100*s, 1)
+			c.Survival = &p
+		}
+	}
+	return c
 }
 
 var versionNum = regexp.MustCompile(`\d+(\.\d+)+`)

@@ -3,6 +3,8 @@
   "as_of": "2026-12-02",
   "source": "https://ai.google.dev/gemini-api/docs/pricing",
   "note": "USD per million tokens, paid tier, text, prompts up to 200k tokens (longer prompts cost more on the Pro models; not modelled). Output includes thinking. cache_read is the context caching price; cache storage per hour is not charged here.",
+  "hosts": ["generativelanguage.googleapis.com"],
+  "frontier": ["gemini-3.1-pro-preview", "gemini-3.5-flash"],
   "models": {
     "gemini-3.5-flash":       {"input": 1.50, "output": 9,    "cache_read": 0.15},
     "gemini-3.1-pro-preview": {"input": 2,    "output": 12,   "cache_read": 0.20},

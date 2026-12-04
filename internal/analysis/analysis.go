@@ -37,6 +37,9 @@ type Version struct {
 	Agent
 	Change
 	print fingerprint
+	// sketch is print cut down to what the archive keeps; a version read
+	// from the archive has only this.
+	sketch sketch
 }
 
 // Find returns the version's analysis.
@@ -58,13 +61,15 @@ func (r Run) Last() (Version, bool) {
 }
 
 // Load analyses the run in dir for the given versions, oldest first. A
-// results directory without a workspace (copied without it, say) gives an
-// empty Run and no error; logs are optional too.
+// directory without a workspace gives the analysis saved beside run.json
+// (see Save: the leaderboard archive), or failing that an empty Run and no
+// error; logs are optional too.
 func Load(ctx context.Context, dir string, versions []string) (Run, error) {
 	var out Run
 	ws := filepath.Join(dir, "workspace")
 	if _, err := os.Stat(filepath.Join(ws, ".git")); err != nil && historyOf(ws) == "" {
-		return out, nil
+		saved, _, err := read(dir)
+		return saved, err
 	}
 	tags, err := gitTags(ctx, ws)
 	if err != nil {
@@ -81,6 +86,7 @@ func Load(ctx context.Context, dir string, versions []string) (Run, error) {
 			return out, fmt.Errorf("%s at %s: %w", ws, v, err)
 		}
 		av := Version{Version: v, Code: measure(files), print: fingerprintOf(files)}
+		av.sketch = sketchOf(av.print)
 		av.Added, av.Removed, err = churn(ctx, ws, prev, v)
 		if err != nil {
 			return out, fmt.Errorf("%s at %s: %w", ws, v, err)
@@ -99,9 +105,13 @@ func Load(ctx context.Context, dir string, versions []string) (Run, error) {
 // sequences the two solutions have in common (Jaccard), after comments,
 // layout and string contents are dropped. 1 is the same code; two
 // independent solutions to the same task in the same language score low,
-// but not zero.
+// but not zero. Versions read from the archive are compared by their
+// sketches, which gives the same number to within about two points.
 func Similarity(a, b Version) float64 {
-	return a.print.jaccard(b.print)
+	if a.print != nil && b.print != nil {
+		return a.print.jaccard(b.print)
+	}
+	return a.sketch.jaccard(b.sketch)
 }
 
 // ---- reading the workspace ----------------------------------------------------
@@ -126,7 +136,17 @@ func historyOf(ws string) string {
 // gitCmd is a git command on the record of the run whose workspace is ws.
 func gitCmd(ctx context.Context, ws string, args ...string) *exec.Cmd {
 	if h := historyOf(ws); h != "" {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir=" + h}, args...)...)
+		// The command runs elsewhere, so a relative path would miss.
+		if abs, err := filepath.Abs(h); err == nil {
+			h = abs
+		}
+		// The record names the work tree it was made with, which is gone
+		// when the run was copied from another machine: name this one.
+		tree := ws
+		if abs, err := filepath.Abs(ws); err == nil {
+			tree = abs
+		}
+		cmd := exec.CommandContext(ctx, "git", append([]string{"--git-dir=" + h, "--work-tree=" + tree}, args...)...)
 		cmd.Dir = filepath.Dir(ws)
 		return cmd
 	}

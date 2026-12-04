@@ -2,6 +2,7 @@ package analysis
 
 import (
 	"context"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -179,5 +180,48 @@ func TestChangesSurvivalRewritesRegressions(t *testing.T) {
 	}
 	if v1.Regressions != 1 {
 		t.Errorf("a passed at the end of 1.0.0 and fails at 1.1.0: %d", v1.Regressions)
+	}
+}
+
+// The archive keeps a cut-down fingerprint: two of them give about the
+// similarity the whole fingerprints give, and a saved run reads back.
+func TestSketchAndArchive(t *testing.T) {
+	a, b := fingerprint{}, fingerprint{}
+	for i := uint64(0); i < 40000; i++ {
+		h := i * 0x9E3779B97F4A7C15 // spread over the range, like a hash
+		if i < 30000 {
+			a[h] = struct{}{}
+		}
+		if i >= 10000 {
+			b[h] = struct{}{}
+		}
+	}
+	exact := a.jaccard(b) // 20000 of 40000
+	if got := sketchOf(a).jaccard(sketchOf(b)); math.Abs(got-exact) > 0.07 {
+		t.Errorf("sketches say %.3f, the fingerprints %.3f", got, exact)
+	}
+	small := fingerprint{1: {}, 2: {}, 3: {}}
+	if got := sketchOf(small).jaccard(sketchOf(fingerprint{2: {}, 3: {}, 4: {}})); got != 0.5 {
+		t.Errorf("whole sketches must be exact: %v, want 0.5", got)
+	}
+
+	dir := t.TempDir()
+	run := Run{Versions: []Version{
+		{Version: "1.0.0", Code: Code{CodeLines: 10}, Change: Change{Kept: math.NaN(), Survival: 0.5}, sketch: sketchOf(a)},
+		{Version: "1.1.0", Code: Code{CodeLines: 12}, Agent: Agent{ToolCalls: 3}, Change: Change{Kept: 0.9, Survival: math.NaN()}, sketch: sketchOf(b)},
+	}}
+	if err := Save(dir, run); err != nil {
+		t.Fatal(err)
+	}
+	back, err := Load(context.Background(), dir, []string{"1.0.0", "1.1.0"})
+	if err != nil || len(back.Versions) != 2 {
+		t.Fatalf("read back %d versions: %v", len(back.Versions), err)
+	}
+	v0, v1 := back.Versions[0], back.Versions[1]
+	if v0.CodeLines != 10 || !math.IsNaN(v0.Kept) || v0.Survival != 0.5 || v1.ToolCalls != 3 || v1.Kept != 0.9 || !math.IsNaN(v1.Survival) {
+		t.Errorf("read back %+v and %+v", v0, v1)
+	}
+	if got, want := Similarity(v0, v1), Similarity(run.Versions[0], run.Versions[1]); got != want {
+		t.Errorf("similarity after reading back %v, before %v", got, want)
 	}
 }

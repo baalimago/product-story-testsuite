@@ -3,6 +3,8 @@
   "as_of": "2026-12-02",
   "source": "https://www.alibabacloud.com/help/en/model-studio/model-pricing (International / Singapore, real-time); qwen-flash and the coder models from https://developer.puter.com/tutorials/qwen-api-pricing/ (Nov 2026), whose rows the official page did not show",
   "note": "USD per million tokens, lowest input-length tier (most models change price above 256K input per request, qwen3-coder-* above 32K, qwen3.7-flash above 32K). Alibaba bills cache hits at 10% of input and explicit cache creation at 125%; output is the non-thinking price where thinking costs more (qwen-plus).",
+  "hosts": ["dashscope-intl.aliyuncs.com"],
+  "frontier": ["qwen4-max"],
   "models": {
     "qwen4-max":                      {"input": 1.5,  "output": 4.5,  "cache_write": 1.875,  "cache_read": 0.15},
     "qwen3.8-max":                    {"input": 2,    "output": 6,    "cache_write": 2.5,    "cache_read": 0.2},

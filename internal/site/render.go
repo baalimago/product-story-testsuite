@@ -41,7 +41,7 @@ func Write(dir string, s Site) error {
 		return err
 	}
 	data, err := json.Marshal(map[string]any{
-		"generated": s.Generated, "tracks": s.Tracks, "langs": s.Langs, "runs": s.Runs, "releases": s.Releases,
+		"generated": s.Generated, "tracks": s.Tracks, "langs": s.Langs, "runs": s.Runs, "releases": s.Releases, "sims": s.Sims,
 	})
 	if err != nil {
 		return err
@@ -70,6 +70,11 @@ var funcs = template.FuncMap{
 	"bench":  func() string { return app.Version },
 	"model":  modelName,
 	"day":    func(t time.Time) string { return t.UTC().Format("2 Jan 2006") },
+	"list":   func(xs []string) string { return strings.Join(xs, ", ") },
+	// tens rounds dollars to the nearest ten: "about $130".
+	"tens": func(v float64) string { return strconv.Itoa(int(v/10+0.5) * 10) },
+	// times is a cost for n of something.
+	"times": func(v float64, n int) float64 { return v * float64(n) },
 }
 
 var claudeModel = regexp.MustCompile(`^claude-([a-z]+)-(\d+)(?:-(\d+))?$`)

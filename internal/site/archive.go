@@ -1,6 +1,7 @@
 package site
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -13,7 +14,10 @@ import (
 // Archive copies runs into the leaderboard archive at board, so the
 // leaderboard keeps every run ever added while results directories, with
 // their workspaces and databases, come and go. Each run lands in
-// board/runs/<started>-<run>/ as run.json and steps.jsonl, nothing else.
+// board/runs/<started>-<run>/ as run.json and steps.jsonl, plus
+// analysis.json when the run still has its workspace: what its code and
+// its agent's work measure, and a cut-down fingerprint of the code at
+// every version for comparing runs. Nothing else.
 // Runs from before run.json recorded models get them from their agent
 // logs. Adding a run again replaces its copy. dirs are results
 // directories, or directories holding them one level down.
@@ -57,6 +61,17 @@ func Archive(board string, dirs []string) (int, error) {
 			return n, err
 		}
 		if err := os.WriteFile(filepath.Join(dst, "steps.jsonl"), steps, 0o644); err != nil {
+			return n, err
+		}
+		var vs []string
+		for _, v := range run.Versions {
+			vs = append(vs, v.Version)
+		}
+		a, err := analysis.Load(context.Background(), dir, vs)
+		if err != nil {
+			return n, fmt.Errorf("analysing %s: %w", dir, err)
+		}
+		if err := analysis.Save(dst, a); err != nil {
 			return n, err
 		}
 		n++

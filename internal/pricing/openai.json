@@ -3,6 +3,8 @@
   "as_of": "2026-11-03",
   "source": "https://openai.com/api/pricing (Standard tier, short context), as compiled at https://www.requesty.ai/blog/openai-api-pricing",
   "note": "USD per million tokens. OpenAI charges no cache writes; cache_read is the cached-input price.",
+  "hosts": ["api.openai.com"],
+  "frontier": ["gpt-6-astra", "gpt-6.1-sol"],
   "models": {
     "gpt-6-astra":       {"input": 10,   "output": 50,   "cache_read": 1},
     "gpt-6.1-sol":       {"input": 2,    "output": 10,   "cache_read": 0.10},

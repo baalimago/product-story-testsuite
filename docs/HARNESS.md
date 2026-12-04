@@ -63,7 +63,7 @@ previous conversation (`Turn.Resume`; `--continue` for Claude Code):
 Fix rounds continue their version's conversation, except with `turn`.
 
 `-state` decides what a new session finds in the harness's own state
-folder (`state_dir` in `harness.json`: settings, its own memory files, the
+folder (`StateDir` in the harness's `Spec`: settings, its own memory files, the
 transcripts of earlier sessions):
 
 | `-state` | A new session starts with | The situation it stands for |

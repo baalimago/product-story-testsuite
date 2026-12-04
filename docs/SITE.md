@@ -11,8 +11,12 @@ git add leaderboard && git commit -m "Runs: go, Sonnet 5.5, Claude Code 2.1.333"
 ## The archive
 
 `leaderboard/runs/<started>-<run>/` holds each run's `run.json` and
-`steps.jsonl`: everything the page needs, small enough to commit (no
-workspace, logs or database). `psts site <results-dir>...` copies runs in,
+`steps.jsonl`, and `analysis.json` when the run was added with its
+workspace: the code and agent numbers of `psts report` per version (see
+[RESULTS.md](RESULTS.md)) and a cut-down fingerprint of the code (512
+hashes a version), from which the page compares runs to within about two
+points of the exact similarity. Together everything the page needs, about
+200 KB a run, small enough to commit (no workspace, logs or database). `psts site <results-dir>...` copies runs in,
 replacing a copy that is already there, then builds from every run in the
 archive. Without results directories it only rebuilds. `-board ""` skips
 the archive and builds from the given runs alone.
@@ -42,11 +46,32 @@ One `index.html`, with its data inlined (also as `site.json`, and the
   every release goes through.
 - **Filters:** story, model, harness version, language. Every chart and
   table below follows them.
-- **Leaderboard:** entries ranked, a tick per run when there are several.
-- **Cost against distance:** a dot per run, spend against releases passed.
-- **Through the story:** per release, spend so far, spend, tokens, agent
-  minutes, service memory or p99 latency, a line per entry.
+- **Leaderboard:** entries ranked, a mark per run. When every entry passes
+  every release the bars show what a run costs, since full bars for all
+  would say nothing.
+- **Cost against distance:** a dot per run, spend against releases passed;
+  when every run passed everything, spend against fix rounds, with the
+  spend axis drawn around the runs.
+- **Through the story:** per release, a line per entry: tokens so far
+  ("Cost in tokens"), tokens, spend, agent minutes, build time, code
+  lines, lines changed, similarity between the entry's runs, service
+  memory or p99 latency.
 - **Every run:** each release's outcome per run, with why it failed.
+- **The work and the code:** per entry, means over its complete runs:
+  tokens, spend, agent and build minutes, fix rounds, clean first tries,
+  the agent's tool calls, test runs, curl calls and builds, then code
+  lines, lines changed, tests written, dependencies, files touched per
+  release, rewrites, how much of the first release's code is left,
+  regressions and similarity.
+- **How alike the solutions are:** for each entry with two runs or more,
+  every pair at the last release.
+- **The note at the end:** the harnesses psts supports that have no run in
+  the archive, and what three runs per language cost on the newest story.
+  Then every frontier model on every harness that can reach it, without
+  the pairs the archive has: the tokens of those three runs per language
+  at the model's list price. A provider's frontier models and API hosts
+  are `frontier` and `hosts` in `internal/pricing/<provider>.json`; a
+  harness reaches a model when one of its `Auth` upstreams is such a host.
 - **Table view:** the leaderboard as a table.
 
 Languages keep fixed colours (TypeScript blue, Rust orange, Go green, Java

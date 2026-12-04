@@ -254,3 +254,16 @@ figcaption{font-size:13px}
 
 h2.tk-sec{font-family:var(--tf)!important}
 .hero>.wrap>p.tk-crumb,.hero>.wrap>p.tk-key{margin:0 0 6px}
+
+/* the work and the code, how alike, the harness note */
+#work,#code{margin-bottom:8px}
+.sims{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:20px}
+.sim{margin:0}
+.sim figcaption{font-size:14px;color:var(--muted)}
+.sim figcaption b{color:var(--ink);font-weight:600;margin-right:4px}
+.sim .data{margin-top:6px}
+.sim .dim{color:var(--muted)}
+.callout{font-size:15px;color:var(--ink);background:var(--bg);border-left:3px solid var(--link);padding:12px 16px;border-radius:0 4px 4px 0;margin-top:20px;max-width:90ch}
+.combos{margin-top:12px;max-width:90ch}
+.combos summary{cursor:pointer;font-weight:600;font-size:14px}
+.combos .data{margin-top:6px}

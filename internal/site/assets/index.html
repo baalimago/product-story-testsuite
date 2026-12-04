@@ -3,7 +3,7 @@
   <div class="wrap">
     <p class="tk-crumb">Projects / Kennel API / KNL-15</p>
     <p class="tk-key"><span class="tk-ico epic" aria-hidden="true">⚡</span>KNL-15 · Epic</p>
-    <h1>Optimize for product shenanigans <span class="tk-sp">∞ pts</span></h1>
+    <h1>Product Story Testsuite <span class="tk-sp">∞ pts</span></h1>
     <dl class="tk-fields">
       <div><dt>Status</dt><dd><span class="loz prog">In progress</span></dd></div>
       <div><dt>Reporter</dt><dd><span class="tk-av" style="--av:#ff8b00" aria-hidden="true">PO</span>Product owner</dd></div>
@@ -63,12 +63,12 @@
     <div class="grid2">
       <div class="panel">
         <h2><span class="tk-gk">KNL-201</span><span id="lead-title">Leaderboard</span></h2>
-        <p class="sub">Releases passed, mean of complete runs. Ties go to the cheaper.</p>
+        <p class="sub" id="lead-sub">Releases passed, mean of complete runs. Ties go to the cheaper.</p>
         <div id="board-rank" class="rank" role="list"></div>
       </div>
       <div class="panel">
-        <h2><span class="tk-gk">KNL-202</span>Cost against distance</h2>
-        <p class="sub">One dot per run. Up and left is better.</p>
+        <h2><span class="tk-gk">KNL-202</span><span id="scatter-title">Cost against distance</span></h2>
+        <p class="sub" id="scatter-sub">One dot per run. Up and left is better.</p>
         <div class="fig" id="scatter" role="img" aria-label="Spend per run against releases passed"></div>
       </div>
     </div>
@@ -77,15 +77,20 @@
       <div class="panel-head">
         <h2><span class="tk-gk">KNL-203</span>Through the story</h2>
         <div class="seg" role="tablist" aria-label="Measure">
-          <button type="button" role="tab" data-metric="cum" aria-selected="true">Spend so far</button>
+          <button type="button" role="tab" data-metric="cum" aria-selected="true">Cost in tokens</button>
+          <button type="button" role="tab" data-metric="t">Tokens per release</button>
           <button type="button" role="tab" data-metric="c">Spend per release</button>
-          <button type="button" role="tab" data-metric="t">Tokens</button>
           <button type="button" role="tab" data-metric="m">Agent minutes</button>
+          <button type="button" role="tab" data-metric="b">Build time</button>
+          <button type="button" role="tab" data-metric="loc">Code lines</button>
+          <button type="button" role="tab" data-metric="ch">Lines changed</button>
+          <button type="button" role="tab" data-metric="sim">Similarity</button>
           <button type="button" role="tab" data-metric="mem">Service MiB</button>
           <button type="button" role="tab" data-metric="p99">p99 ms</button>
         </div>
       </div>
       <div class="fig tall" id="lines" role="img" aria-label="The chosen measure per release"></div>
+      <p class="sub" id="lines-note"></p>
     </div>
 
     <div class="panel">
@@ -100,10 +105,37 @@
       </ul>
     </div>
 
+    <div class="panel">
+      <h2><span class="tk-gk">KNL-205</span>The work and the code</h2>
+      <p class="sub">Means over complete runs; hover a number for its range. Code numbers are from the workspace at the last release.</p>
+      <div class="scroll"><table class="data" id="work"></table></div>
+      <div class="scroll"><table class="data" id="code"></table></div>
+      <p class="sub" id="code-note"></p>
+    </div>
+
+    <div class="panel">
+      <h2><span class="tk-gk">KNL-206</span>How alike the solutions are</h2>
+      <p class="sub">Runs of the same language, model and harness, compared pair by pair at the last release: the share of five-token sequences two solutions have in common, with comments, layout and string contents left out. 100% is the same code.</p>
+      <div id="sims" class="sims"></div>
+    </div>
+
     <details class="panel tablev">
       <summary>Table view</summary>
       <div class="scroll"><table class="data" id="table"></table></div>
     </details>
+{{if .Untested}}
+    <p class="callout">There is support for {{len .Untested}} more harnesses ({{list .Untested}}), but the cost of running 3 runs per language per harness would be about ${{tens .RoundCost}} for each of them, so about ${{tens (times .RoundCost (len .Untested))}} for all of them. {{if .Combos}}Running every frontier model on every harness that can reach it is {{len .Combos}} combinations and about ${{tens .CombosCost}}. {{end}}I'm not rich enough for that. Please email <a href="mailto:l.kinde94@outlook.com">l.kinde94@outlook.com</a> with test runs, or to sponsor tokens.</p>
+{{if .Combos}}
+    <details class="combos">
+      <summary>The {{len .Combos}} combinations and what each would cost</summary>
+      <p class="sub">Three runs in each language, priced as the tokens the runs above used at each model's list price. Another model or harness will use more or fewer tokens, so read these as a rough size.</p>
+      <div class="scroll"><table class="data">
+        <thead><tr><th>Harness</th><th>Model</th><th class="num">Estimate</th></tr></thead>
+        <tbody>{{range .Combos}}<tr><td>{{.Harness}}</td><td>{{model .Model}}</td><td class="num">${{tens .Cost}}</td></tr>{{end}}</tbody>
+      </table></div>
+    </details>
+{{end}}
+{{end}}
   </div>
 </section>
 {{end}}

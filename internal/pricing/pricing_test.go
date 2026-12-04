@@ -15,6 +15,15 @@ func TestLookup(t *testing.T) {
 			t.Errorf("%s: %+v %v, want input %v", model, p, ok, want)
 		}
 	}
+	if f := Frontier("https://api.deepseek.com/anthropic"); len(f) != 1 || f[0] != "deepseek-v4-pro" {
+		t.Errorf("frontier of deepseek: %v", f)
+	}
+	if f := Frontier("https://example.com"); f != nil {
+		t.Errorf("frontier of an unknown host: %v", f)
+	}
+	if c := (Price{Input: 2, Output: 10}).Estimate(0, 0, 1e6, 0); c != 2 {
+		t.Errorf("estimate %v", c)
+	}
 	if _, ok := Lookup("no-such-model"); ok {
 		t.Error("priced an unknown model")
 	}
