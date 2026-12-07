@@ -88,22 +88,21 @@ for f in "$d/$3"_*.json; do
     exit 1
   fi
   sed -i "s#$5#$` + baseURLEnv + `#g" "$f"
+  sed -i 's/"max_tokens": *[0-9]*/"max_tokens":32000/' "$f"
   m="$(sed -n 's/.*"model": *"\([^"]*\)".*/\1/p' "$f")"
 done
 printf '{"type":"psts_start","model":"%s"}\n' "$m"
 re=""
 [ -z "$6" ] || re="-re"
-exec clai -json query -l -ro -prp=/opt/psts/clai-profile.json -t='*' -summarize=false -cm="$2" $re -- "$1" </dev/null`
+exec clai -json query -qs -ro -prp=/opt/psts/clai-profile.json -t='*' -summarize=false -cm="$2" $re -- "$1" </dev/null`
 
-// Command runs one query in loop mode (-l): clai iterates, each iteration a
-// fresh session handed the last one's summary, until the model calls
-// complete_task or -max-iterations (clai's default, 10) runs out. The
-// system prompt is psts's profile.json (-prp), with every tool clai has
+// Command runs one plain query: the turn ends when the model stops calling
+// tools. The system prompt is psts's profile.json (-prp), with every tool clai has
 // (-t='*'). -ro keeps stdout for the replies, one record per step instead of
 // a stream of deltas. -re replies to the previous query, which continues its
 // conversation. Conversation titles (-summarize) are off: they are extra
-// model calls that aren't the agent's work. The run summary a loop always
-// prints ends the turn in the stream.
+// model calls that aren't the agent's work. The run summary (-qs) ends the
+// turn in the stream.
 func (clai) Command(t harness.Turn) []string {
 	v, ok := vendor[t.Auth.Name]
 	if !ok {

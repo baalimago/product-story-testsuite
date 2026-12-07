@@ -8,7 +8,7 @@ harness for running "vanilla" models: psts sets the system prompt, clai
 supplies the tools and the agent loop. One turn is
 
 ```
-clai -json query -l -ro -prp=/opt/psts/clai-profile.json -t='*' -summarize=false -cm=<model> [-re] -- "<prompt>"
+clai -json query -qs -ro -prp=/opt/psts/clai-profile.json -t='*' -summarize=false -cm=<model> [-re] -- "<prompt>"
 ```
 
 ```
@@ -25,13 +25,13 @@ DEEPSEEK_API_KEY=sk-…      psts grade go clai -auth deepseek          # deepse
 - **System prompt.** [`profile.json`](profile.json), copied into the image
   and passed with `-prp`: a short, model-neutral "you work alone, decide for
   yourself, build and run what you write" prompt, plus every tool. Edit it
-  to change what the models are told; clai adds its loop instructions after
-  it.
-- **Loop.** `-l`: clai iterates until the model calls `complete_task`
-  (achieved or blocked) or `-max-iterations` (clai's default, 10) runs out.
-  Each iteration is a fresh session handed the previous one's closing
-  summary. The run summary clai prints at the end closes the turn; anything
-  but `achieved` marks it failed.
+  to change what the models are told.
+- **No loop.** A turn is one plain query, which ends when the model stops
+  calling tools; anything but `done` in clai's run summary (`-qs`) marks it
+  failed.
+  `-l` is not used: Sonnet ended every turn with a summary and no
+  `complete_task`, so clai restarted the finished work in a fresh session,
+  a quarter to a third of all steps.
 - **Output.** `-ro` keeps stdout for the replies: one `reply` record per
   step instead of a stream of deltas. Tool calls and results come on stderr,
   which psts merges.
@@ -45,9 +45,12 @@ DEEPSEEK_API_KEY=sk-…      psts grade go clai -auth deepseek          # deepse
   since clai's stream doesn't name the model.
 - **State.** `CLAI_CONFIG_DIR` and `CLAI_CACHE_DIR` are in the state folder.
   A resumed turn is `-re`, a reply to the previous query, which continues its
-  conversation (inside the loop too).
-- **Kept from clai.** Per-model request settings (Anthropic: `max_tokens`
-  8192, temperature 0.5), no tool-call or token limit. Conversation titles
+  conversation.
+- **Kept from clai.** Per-model request settings (Anthropic: temperature
+  0.5), no tool-call or token limit. The one exception is Anthropic's
+  `max_tokens`: the wrapper raises clai's 8192 to 32000 in the model file,
+  since Sonnet's replies writing a whole Rust service were cut off at 8192
+  in every iteration of the loop then in use. Conversation titles
   (`-summarize`) are off: they are extra model calls that aren't the agent's
   work.
 - **Cost.** Priced from the meter's tokens at list price
