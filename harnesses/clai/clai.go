@@ -88,7 +88,7 @@ for f in "$d/$3"_*.json; do
     exit 1
   fi
   sed -i "s#$5#$` + baseURLEnv + `#g" "$f"
-  sed -i 's/"max_tokens": *[0-9]*/"max_tokens":32000/' "$f"
+  sed -i 's/"max_tokens": *[0-9][0-9]*/"max_tokens":32000/' "$f"
   m="$(sed -n 's/.*"model": *"\([^"]*\)".*/\1/p' "$f")"
 done
 printf '{"type":"psts_start","model":"%s"}\n' "$m"
