@@ -45,10 +45,14 @@ One `index.html`, with its data inlined (also as `site.json`, and the
   opening line; majors large, ⚡ where a load test starts) and the line
   every release goes through.
 - **Filters:** story, model, harness version, language. Every chart and
-  table below follows them.
+  table below follows them. "Average over" merges the runs left by the
+  filters into one row per language, per model or per harness: the mean
+  of those runs, so a combination with more runs weighs more. Similarity
+  is only drawn per combination.
 - **Leaderboard:** entries ranked, a mark per run. When every entry passes
   every release the bars show what a run costs, since full bars for all
-  would say nothing.
+  would say nothing. "By cost" and "By time" choose what breaks
+  ties and what those bars show: spend, or the wall time the agent worked.
 - **Cost against distance:** a dot per run, spend against releases passed;
   when every run passed everything, spend against fix rounds, with the
   spend axis drawn around the runs.

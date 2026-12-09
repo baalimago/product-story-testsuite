@@ -6,6 +6,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;',
 const num = v => v >= 100 ? Math.round(v).toLocaleString('en') : (Math.round(v * 10) / 10).toString();
 const tok = v => v >= 1e6 ? num(v / 1e6) + 'M' : v >= 1e3 ? num(v / 1e3) + 'k' : num(v);
 const money = v => v >= 100 ? '$' + Math.round(v) : '$' + v.toFixed(2);
+const mins = h => num(h * 60) + ' min';
 const mean = xs => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
 const langs = Object.fromEntries((D.langs || []).map(l => [l.key, l]));
 const slot = k => Math.min((langs[k] || {slot: 4}).slot, 4);
@@ -38,7 +39,7 @@ const runs = (D.runs || []).map(r => {
   return r;
 });
 const tracks = D.tracks || [];
-const S = {track: tracks.length ? tracks[0].key : '', model: '', hv: '', lang: '', metric: 'cum'};
+const S = {track: tracks.length ? tracks[0].key : '', model: '', hv: '', lang: '', metric: 'cum', order: 'cost', group: ''};
 
 // filters
 function fill(sel, opts, value) {
@@ -65,9 +66,14 @@ function view() {
 function entriesOf(rs) {
   const by = new Map();
   rs.forEach(r => {
-    const k = [r.lang, r.model, r.harness, r.hv].join('|');
-    if (!by.has(k)) by.set(k, {key: k, lang: r.lang, model: r.model, harness: r.harness, hv: r.hv, runs: []});
+    const k = S.group ? 'by|' + S.group + '|' + (S.group === 'harness' ? r.harness + ' ' + r.hv : r[S.group]) : [r.lang, r.model, r.harness, r.hv].join('|');
+    if (!by.has(k)) by.set(k, {key: k, runs: []});
     by.get(k).runs.push(r);
+  });
+  [...by.keys()].sort().forEach((k, i) => {
+    const e = by.get(k), same = f => uniq(e.runs.map(r => r[f])).length === 1 ? e.runs[0][f] : '';
+    Object.assign(e, {lang: same('lang'), model: same('model'), harness: same('harness'), hv: same('hv')});
+    e.sw = e.lang ? e.sw : i % 5;
   });
   const es = [...by.values()].map(e => {
     const done = e.runs.filter(r => r.complete);
@@ -81,11 +87,16 @@ function entriesOf(rs) {
     e.per = e.passed ? e.cost / e.passed : null;
     return e;
   });
-  es.sort((a, b) => (a.passed === null) - (b.passed === null) || (b.passed - a.passed) || (a.cost - b.cost));
+  es.sort((a, b) => (a.passed === null) - (b.passed === null) || (b.passed - a.passed) || (S.order === 'time' ? a.hours - b.hours : a.cost - b.cost));
   return es;
 }
-function detail(e) { return modelName(e.model) + ' · ' + harnessName(e.harness) + ' ' + e.hv; }
+const modelOf = e => e.model ? modelName(e.model) : uniq(e.runs.map(r => r.model)).length + ' models';
+const harnessOf = e => e.hv ? harnessName(e.harness) + ' ' + e.hv : uniq(e.runs.map(r => r.harness + ' ' + r.hv)).length + ' harnesses';
+const langOf = e => e.lang ? langName(e.lang) : uniq(e.runs.map(r => r.lang)).length + ' languages';
+function title(e) { return S.group === 'model' ? modelOf(e) : S.group === 'harness' ? harnessOf(e) : langOf(e); }
+function detail(e) { return [S.group === 'model' ? langOf(e) : modelOf(e), S.group === 'harness' ? langOf(e) : harnessOf(e)].join(' · '); }
 function shortLabel(e, es) {
+  if (S.group) return title(e);
   const parts = [langName(e.lang)];
   if (uniq(es.map(x => x.model)).length > 1) parts.push(modelName(e.model));
   if (uniq(es.map(x => x.hv)).length > 1) parts.push(e.hv);
@@ -100,24 +111,25 @@ function drawRank(es, V) {
   // When every entry passes every release the bars would all be full:
   // they show what a run costs instead, a mark per run.
   const level = es.every(e => e.passed === null || e.passed === V);
-  const cmax = Math.max(...es.flatMap(e => e.done.map(r => r.cost)), 0) || 1;
-  $('lead-sub').textContent = level ? `Every run passed all ${V} releases, so the order is by cost. Bars are the mean spend of a run, with a mark per run.` :
-    'Releases passed, mean of complete runs. Ties go to the cheaper.';
+  const byTime = S.order === 'time', val = x => byTime ? x.hours : x.cost, fmt = byTime ? mins : money;
+  const cmax = Math.max(...es.flatMap(e => e.done.map(val)), 0) || 1;
+  $('lead-sub').textContent = level ? `Every run passed all ${V} releases, so the order is by ${byTime ? 'agent time' : 'cost'}. Bars are the mean ${byTime ? 'agent time' : 'spend'} of a run, with a mark per run.` :
+    `Releases passed, mean of complete runs. Ties go to the ${byTime ? 'faster' : 'cheaper'}.`;
   $('lead-title').textContent = top.passed === null ? 'Leaderboard' : level && es.length > 1 ?
-    `${langName(top.lang)} on ${modelName(top.model)} is cheapest: ${money(top.cost)} a run` :
-    `${langName(top.lang)} on ${modelName(top.model)} leads: ${num(top.passed)} of ${V} releases` + (top.done.length === 1 ? ' (1 run)' : '');
+    `${S.group ? title(top) : langOf(top) + ' on ' + modelOf(top)} is ${byTime ? 'fastest' : 'cheapest'}: ${fmt(val(top))} a run` :
+    `${S.group ? title(top) : langOf(top) + ' on ' + modelOf(top)} leads: ${num(top.passed)} of ${V} releases` + (top.done.length === 1 ? ' (1 run)' : '');
   let rank = 0;
   box.innerHTML = es.map(e => {
     const ok = e.passed !== null;
     if (ok) rank++;
-    const at = r => level ? 100 * r.cost / cmax : 100 * r.passed / V;
+    const at = r => level ? 100 * val(r) / cmax : 100 * r.passed / V;
     const ticks = e.done.map(r => `<span class="tick" style="left:calc(${at(r)}% - 1px)"></span>`).join('');
-    const more = ok && level && e !== top && top.cost ? ` · +${Math.round(100 * (e.cost / top.cost - 1))}%` : '';
+    const more = ok && level && e !== top && val(top) ? ` · +${Math.round(100 * (val(e) / val(top) - 1))}%` : '';
     return `<div class="rk" role="listitem">
       <span class="n">${ok ? rank : '–'}</span>
-      <span class="who"><span class="sw s${slot(e.lang)}"></span>${esc(langName(e.lang))}<small>${esc(detail(e))}</small></span>
-      <span class="val">${ok ? (level ? `<b>${money(e.cost)}</b>${more} · ${tok(e.tokens)} tokens · ${num(e.passed)}/${V}` : `<b>${num(e.passed)}</b>/${V} · ${money(e.cost)}`) + ` · ${e.done.length} run${e.done.length === 1 ? '' : 's'}` : 'stopped early'}</span>
-      <span class="track2${level ? ' plain' : ''}" style="--n:${V}"><span class="fill s${slot(e.lang)}" style="width:${ok ? (level ? 100 * e.cost / cmax : 100 * e.passed / V) : 0}%"></span>${level ? '' : '<span class="ticks"></span>'}${e.done.length > 1 || level ? ticks : ''}</span>
+      <span class="who"><span class="sw s${e.sw}"></span>${esc(title(e))}<small>${esc(detail(e))}</small></span>
+      <span class="val">${ok ? (level ? `<b>${fmt(val(e))}</b>${more} · ${byTime ? money(e.cost) : mins(e.hours)} · ${tok(e.tokens)} tokens · ${num(e.passed)}/${V}` : `<b>${num(e.passed)}</b>/${V} · ${money(e.cost)} · ${mins(e.hours)}`) + ` · ${e.done.length} run${e.done.length === 1 ? '' : 's'}` : 'stopped early'}</span>
+      <span class="track2${level ? ' plain' : ''}" style="--n:${V}"><span class="fill s${e.sw}" style="width:${ok ? (level ? 100 * val(e) / cmax : 100 * e.passed / V) : 0}%"></span>${level ? '' : '<span class="ticks"></span>'}${e.done.length > 1 || level ? ticks : ''}</span>
     </div>`;
   }).join('');
 }
@@ -250,7 +262,7 @@ function drawLines(es) {
   });
   const ends = [];
   ss.forEach(({e, vals}) => {
-    const c = `var(--s${slot(e.lang)})`, dash = ['', '6 4', '2 3', '10 3 2 3'][models.indexOf(e.model) % 4];
+    const c = `var(--s${e.sw})`, dash = ['', '6 4', '2 3', '10 3 2 3'][models.indexOf(e.model) % 4];
     let d = '', pen = false, last = -1;
     vals.forEach((v, i) => {
       if (v === null) { pen = false; return; }
@@ -271,7 +283,7 @@ function drawLines(es) {
     const i = Math.max(0, Math.min(vers.length - 1, Math.round((px - m.l) / ((W - m.l - m.r) / Math.max(1, vers.length - 1)))));
     cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.setAttribute('opacity', .3);
     const rows = ss.filter(s => s.vals[i] !== null).sort((a, b) => b.vals[i] - a.vals[i])
-      .map(s => `<div class="row"><span><span class="sw s${slot(s.e.lang)}"></span>${esc(shortLabel(s.e, es))}</span><span>${M.fmt(s.vals[i])}</span></div>`).join('');
+      .map(s => `<div class="row"><span><span class="sw s${s.e.sw}"></span>${esc(shortLabel(s.e, es))}</span><span>${M.fmt(s.vals[i])}</span></div>`).join('');
     tipAt(box, `<b>${esc(vers[i])}</b>${rows || '<div class="row thin"><span>no data</span></div>'}`, x(i), m.t);
   };
   hit.addEventListener('pointermove', move); hit.addEventListener('pointerdown', move);
@@ -286,7 +298,7 @@ function drawRuns(es) {
   const majors = new Set(t.majors);
   let h = `<div class="bh" role="row"><span class="bl" role="columnheader">Run (UTC)</span>${t.versions.map((v, i) => `<span class="bv${majors.has(i) ? ' maj' : ''}" role="columnheader">${esc(v)}</span>`).join('')}</div>`;
   es.forEach(e => {
-    h += `<div class="bg" role="row"><span class="bl" role="rowheader"><span class="sw s${slot(e.lang)}"></span>${esc(langName(e.lang))}<small>${esc(detail(e))}</small></span></div>`;
+    h += `<div class="bg" role="row"><span class="bl" role="rowheader"><span class="sw s${e.sw}"></span>${esc(title(e))}<small>${esc(detail(e))}</small></span></div>`;
     e.runs.forEach(r => {
       h += `<div class="br${r.complete ? '' : ' partial'}" role="row"><span class="bl" role="rowheader">${esc(runDate(r))}${r.complete ? '' : ' <em>stopped</em>'}</span>` +
         r.cells.map((c, i) => `<span class="c ${c.s}" role="cell" title="${esc(t.versions[i] + ': ' + STATUS[c.s] + (c.s === 'fixed' ? ' (' + c.f + ')' : '') + (c.w ? ': ' + c.w : '') + (c.s !== 'none' ? ' · ' + money(c.c) : ''))}">${c.s === 'fixed' ? c.f : GLYPH[c.s]}</span>`).join('') + '</div>';
@@ -303,7 +315,7 @@ function stat(e, get, fmt) {
   return `<td class="n"${range}>${esc(fmt(mean(xs)))}</td>`;
 }
 function drawWork(es, V) {
-  const who = e => `<td><span class="sw s${slot(e.lang)}"></span>${esc(shortLabel(e, es))}</td>`;
+  const who = e => `<td><span class="sw s${e.sw}"></span>${esc(shortLabel(e, es))}</td>`;
   const int = v => Math.round(v).toLocaleString('en');
   const code = k => r => r.code ? r.code[k] : null;
   const live = es.filter(e => e.done.length);
@@ -340,9 +352,9 @@ function drawSims(es) {
   const byName = Object.fromEntries(runs.map(r => [r.name, r]));
   $('sims').innerHTML = live.map(({e, s}) => {
     const labs = s.runs.map((n, i) => 'Run ' + (i + 1));
-    const cell = v => v === null || v === undefined ? '<td class="n dim">·</td>' : `<td class="n" style="background:color-mix(in srgb, var(--s${slot(e.lang)}) ${Math.round(v * .7)}%, transparent)">${pct(v)}</td>`;
+    const cell = v => v === null || v === undefined ? '<td class="n dim">·</td>' : `<td class="n" style="background:color-mix(in srgb, var(--s${e.sw}) ${Math.round(v * .7)}%, transparent)">${pct(v)}</td>`;
     const last = s.mean.filter(v => v !== null && v !== undefined).pop();
-    return `<figure class="sim"><figcaption><span class="sw s${slot(e.lang)}"></span><b>${esc(shortLabel(e, es))}</b> ${pct(last)} on average at ${esc(s.at)}</figcaption>
+    return `<figure class="sim"><figcaption><span class="sw s${e.sw}"></span><b>${esc(shortLabel(e, es))}</b> ${pct(last)} on average at ${esc(s.at)}</figcaption>
       <table class="data"><thead><tr><th></th>${labs.map(l => `<th class="n">${l}</th>`).join('')}</tr></thead><tbody>` +
       s.matrix.map((row, i) => `<tr><td title="${esc(byName[s.runs[i]] ? runDate(byName[s.runs[i]]) + ' UTC' : s.runs[i])}">${labs[i]}</td>${row.map(cell).join('')}</tr>`).join('') + '</tbody></table></figure>';
   }).join('');
@@ -356,7 +368,7 @@ function drawTable(es, V) {
       const ok = e.passed !== null;
       if (ok) rank++;
       const f = (v, g) => v === null ? '–' : g(v);
-      return `<tr><td class="n">${ok ? rank : '–'}</td><td><span class="sw s${slot(e.lang)}"></span>${esc(langName(e.lang))}</td><td>${esc(modelName(e.model))}</td><td>${esc(harnessName(e.harness))} ${esc(e.hv)}</td><td class="n">${e.done.length}${e.runs.length > e.done.length ? ' +' + (e.runs.length - e.done.length) : ''}</td><td class="n">${f(e.passed, v => num(v) + '/' + V)}</td><td class="n">${f(e.streak, num)}</td><td class="n">${f(e.cost, money)}</td><td class="n">${f(e.per, money)}</td><td class="n">${f(e.tokens, tok)}</td><td class="n">${f(e.hours, num)}</td></tr>`;
+      return `<tr><td class="n">${ok ? rank : '–'}</td><td><span class="sw s${e.sw}"></span>${esc(langOf(e))}</td><td>${esc(modelOf(e))}</td><td>${esc(harnessOf(e))}</td><td class="n">${e.done.length}${e.runs.length > e.done.length ? ' +' + (e.runs.length - e.done.length) : ''}</td><td class="n">${f(e.passed, v => num(v) + '/' + V)}</td><td class="n">${f(e.streak, num)}</td><td class="n">${f(e.cost, money)}</td><td class="n">${f(e.per, money)}</td><td class="n">${f(e.tokens, tok)}</td><td class="n">${f(e.hours, num)}</td></tr>`;
     }).join('') + '</tbody>';
 }
 
@@ -367,13 +379,14 @@ function render() {
   drawRank(es, V); drawScatter(rs, es, V); drawLines(es); drawRuns(es); drawWork(es, V); drawSims(es); drawTable(es, V);
 }
 syncFilters();
-[['f-track', 'track'], ['f-model', 'model'], ['f-hv', 'hv'], ['f-lang', 'lang']].forEach(([id, k]) => {
+[['f-track', 'track'], ['f-model', 'model'], ['f-hv', 'hv'], ['f-lang', 'lang'], ['f-group', 'group']].forEach(([id, k]) => {
   $(id).addEventListener('change', ev => { S[k] = ev.target.value; syncFilters(); render(); });
 });
 document.querySelectorAll('.seg').forEach(seg => seg.addEventListener('click', ev => {
   const b = ev.target.closest('button');
   if (!b) return;
   seg.querySelectorAll('button').forEach(o => o.setAttribute('aria-selected', o === b ? 'true' : 'false'));
+  if (b.dataset.order) { S.order = b.dataset.order; render(); return; }
   S.metric = b.dataset.metric;
   drawLines(entriesOf(view()));
 }));

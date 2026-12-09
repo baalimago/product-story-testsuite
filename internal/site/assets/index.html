@@ -57,12 +57,24 @@
       <label>Model<select id="f-model"></select></label>
       <label>Harness version<select id="f-hv"></select></label>
       <label>Language<select id="f-lang"></select></label>
+      <label>Average over<select id="f-group">
+        <option value="">Nothing: one row per combination</option>
+        <option value="lang">Models and harnesses: one row per language</option>
+        <option value="model">Languages and harnesses: one row per model</option>
+        <option value="harness">Languages and models: one row per harness</option>
+      </select></label>
       <output id="f-count" aria-live="polite"></output>
     </form>
 
     <div class="grid2">
       <div class="panel">
-        <h2><span class="tk-gk">KNL-201</span><span id="lead-title">Leaderboard</span></h2>
+        <div class="panel-head">
+          <h2><span class="tk-gk">KNL-201</span><span id="lead-title">Leaderboard</span></h2>
+          <div class="seg" role="tablist" aria-label="Order">
+            <button type="button" role="tab" data-order="cost" aria-selected="true">By cost</button>
+            <button type="button" role="tab" data-order="time">By time</button>
+          </div>
+        </div>
         <p class="sub" id="lead-sub">Releases passed, mean of complete runs. Ties go to the cheaper.</p>
         <div id="board-rank" class="rank" role="list"></div>
       </div>
