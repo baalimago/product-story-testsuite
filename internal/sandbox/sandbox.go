@@ -206,7 +206,8 @@ func Run(ctx context.Context, o RunOpts) (*Container, error) {
 		}
 	}
 	c.Sampler = Sample(c.ID, time.Second)
-	if err := c.findPort(ctx); err != nil {
+	// An exited container has no port: the caller reports the failed start.
+	if err := c.findPort(ctx); err != nil && c.Running() {
 		c.Remove()
 		return nil, err
 	}

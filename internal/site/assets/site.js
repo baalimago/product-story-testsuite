@@ -73,7 +73,7 @@ function entriesOf(rs) {
   [...by.keys()].sort().forEach((k, i) => {
     const e = by.get(k), same = f => uniq(e.runs.map(r => r[f])).length === 1 ? e.runs[0][f] : '';
     Object.assign(e, {lang: same('lang'), model: same('model'), harness: same('harness'), hv: same('hv')});
-    e.sw = e.lang ? e.sw : i % 5;
+    e.sw = e.lang ? slot(e.lang) : i % 5;
   });
   const es = [...by.values()].map(e => {
     const done = e.runs.filter(r => r.complete);

@@ -16,16 +16,14 @@ BIN := $(BUILD_DIR)/psts
 VERSION ?= $(shell git describe --tags --dirty 2>/dev/null)
 LDFLAGS := -s -w -X github.com/baalimago/go_away_boilerplate/pkg/cmd/version.BuildVersion=$(VERSION)
 
-GO_SOURCES := go.mod go.sum $(shell find . -path ./$(BUILD_DIR) -prune -o -name '*.go' -print)
-
 .PHONY: all build test lint fmt qa clean site deploy
 
 all: qa
 
-build: $(BIN)
-
-$(BIN): $(GO_SOURCES)
-	$(GO) build -trimpath -ldflags '$(LDFLAGS)' -o $@ .
+# build — always runs: go build does its own change detection, embedded
+# files included.
+build:
+	$(GO) build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN) .
 
 # site — the leaderboard page in site/, from the archive in leaderboard/.
 site: build
