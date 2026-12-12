@@ -295,7 +295,7 @@ function drawCost(es) {
 function series(e, metric) {
   return (tracks.find(t => t.key === S.track) || {versions: []}).versions.map((_, i) => {
     const xs = e.done.map(r => metric === 'cum' ? r.cum[i] : metric === 'p99' ? r.cells[i].p99 : r.cells[i].s === 'none' ? null : metric === 'cb' ? r.cells[i].cb * 60 : r.cells[i][metric])
-      .filter(v => v !== null && v !== undefined && !(metric === 'mem' && v === 0));
+      .filter(v => v !== null && v !== undefined && !(ZERO_IS_MISSING.has(metric) && v === 0));
     return xs.length ? mean(xs) : null;
   });
 }
@@ -459,8 +459,24 @@ function drawTable(es, V) {
     }).join('') + '</tbody>';
 }
 
+// A process that ran used some CPU and memory: zero means not measured.
+const ZERO_IS_MISSING = new Set(['mem', 'ca', 'cb', 'cs']);
+// Tabs with nothing to draw for the runs in view are hidden.
+function syncTabs(es) {
+  const live = es.filter(e => e.done.length);
+  document.querySelectorAll('.tabs [data-metric]').forEach(b => {
+    const m = b.dataset.metric;
+    b.hidden = m !== 'cum' && !live.some(e => series(e, m).some(v => v !== null));
+  });
+  const cur = document.querySelector(`.tabs [data-metric="${S.metric}"]`);
+  if (!cur || cur.hidden) {
+    S.metric = 'cum';
+    document.querySelectorAll('.tabs [data-metric]').forEach(o => o.setAttribute('aria-selected', o.dataset.metric === 'cum' ? 'true' : 'false'));
+  }
+}
 // one chart, many measures: the running token cost has its own view
 function showTab() {
+  syncTabs(entriesOf(view()));
   const cum = S.metric === 'cum';
   $('cost-view').hidden = !cum; $('cost-opts').hidden = !cum; $('lines-view').hidden = cum;
   const es = entriesOf(view());
