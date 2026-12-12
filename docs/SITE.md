@@ -86,6 +86,26 @@ Source: `internal/site` (`assets/` holds the template, CSS and the chart
 script).
 
 
+## Search engines, link previews and agents
+
+The page draws its results with JavaScript, which crawlers and AI agents
+mostly don't run, so `psts site` also writes what they read:
+
+- `<head>`: title and description, canonical URL, Open Graph and Twitter
+  card tags with `og.png` (1200×630, a committed asset in
+  `internal/site/assets/`), and schema.org JSON-LD (the site, and the
+  leaderboard as a `Dataset` with its downloads).
+- A `<noscript>` leaderboard: one table per story, ranked like the page.
+- `index.md` (also `llms-full.txt`): the page as Markdown, questions as
+  headings, the leaderboard tables and the release story.
+- `llms.txt` (llmstxt.org): what the benchmark is, then links to the
+  Markdown, the data and the method docs.
+- `robots.txt` (every crawler welcome, AI ones included) and `sitemap.xml`.
+
+Links are absolute, to `-url` (default
+https://product-story-testsuite.wasmer.app). The name and summary are
+constants at the top of `internal/site/seo.go`.
+
 ## Publishing
 
 `make deploy` builds psts, builds the page from the archive and publishes

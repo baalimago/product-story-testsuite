@@ -6,16 +6,15 @@ package site
 
 import (
 	"math"
-
-	"github.com/baalimago/product-story-testsuite/internal/analysis"
-	"github.com/baalimago/product-story-testsuite/internal/harness"
-	"github.com/baalimago/product-story-testsuite/internal/pricing"
-
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/baalimago/product-story-testsuite/internal/analysis"
+	"github.com/baalimago/product-story-testsuite/internal/harness"
+	"github.com/baalimago/product-story-testsuite/internal/pricing"
 
 	"github.com/baalimago/product-story-testsuite/internal/report"
 	"github.com/baalimago/product-story-testsuite/internal/results"
@@ -28,6 +27,7 @@ const Repo = "https://github.com/baalimago/product-story-testsuite"
 type Site struct {
 	Generated time.Time
 	Repo      string
+	URL       string    // where the site is served, for canonical links and previews
 	Releases  []Release // the story as it is in specs/ now
 	Setup     Setup     // the newest run's conditions, for the method picture
 	Tracks    []Track   // newest first
@@ -176,7 +176,7 @@ var langOrder = []string{"typescript", "rust", "go", "java"}
 
 // Build works out the page from loaded runs and the story's releases.
 func Build(d report.Data, releases []Release, now time.Time) Site {
-	s := Site{Generated: now.UTC(), Repo: Repo, Releases: releases}
+	s := Site{Generated: now.UTC(), Repo: Repo, URL: URL, Releases: releases}
 	steps := map[string][]results.Step{}
 	for _, st := range d.Steps {
 		steps[st.Run] = append(steps[st.Run], st)
@@ -346,8 +346,10 @@ func trackOf(r results.Run) (string, string) {
 	if state == "" {
 		state = "kept"
 	}
-	key := strings.Join([]string{r.Prompts, session, state, strconv.FormatBool(db), strconv.Itoa(r.BenchRate),
-		strconv.FormatFloat(r.BenchTimeoutSeconds, 'f', -1, 64), strconv.Itoa(r.Rounds), first}, "|")
+	key := strings.Join([]string{
+		r.Prompts, session, state, strconv.FormatBool(db), strconv.Itoa(r.BenchRate),
+		strconv.FormatFloat(r.BenchTimeoutSeconds, 'f', -1, 64), strconv.Itoa(r.Rounds), first,
+	}, "|")
 	label := "Prompt " + r.Prompts + " · new session per " + session
 	if state == "fresh" {
 		label += ", harness state wiped"
@@ -413,9 +415,11 @@ func buildRun(r results.Run, steps []results.Step, t *Track, a analysis.Run) Run
 			out.Cells = append(out.Cells, Cell{Status: "none"})
 			continue
 		}
-		c := Cell{Fix: v.FixRounds, Cost: round(v.HarnessCostUSD, 3), Tokens: v.TokensTotal,
+		c := Cell{
+			Fix: v.FixRounds, Cost: round(v.HarnessCostUSD, 3), Tokens: v.TokensTotal,
 			Minutes: round(v.AgentSeconds/60, 1), Build: round(v.BuildSeconds, 1),
-			MemMiB: round(float64(v.ServicePeakMem)/(1<<20), 1)}
+			MemMiB: round(float64(v.ServicePeakMem)/(1<<20), 1),
+		}
 		build += v.BuildSeconds
 		out.Fix += v.FixRounds
 		if v.FirstTryGate {

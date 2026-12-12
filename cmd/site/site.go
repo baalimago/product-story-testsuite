@@ -20,6 +20,7 @@ type command struct {
 	out     string
 	specs   string
 	board   string
+	url     string
 	dirs    []string
 }
 
@@ -30,6 +31,7 @@ func Command() *command {
 	fs.StringVar(&c.out, "out", "site", "directory to write the website into")
 	fs.StringVar(&c.specs, "specs", "specs", "the spec versions, for the story's changelog lines")
 	fs.StringVar(&c.board, "board", "leaderboard", "the leaderboard archive runs are added to and the page is built from; empty to build from the given runs only")
+	fs.StringVar(&c.url, "url", site.URL, "where the site is served, for canonical links, link previews, the sitemap and llms.txt")
 	c.flagset = fs
 	return c
 }
@@ -41,7 +43,7 @@ func (c *command) Describe() string {
 }
 
 func (c *command) Help() string {
-	return `site [-out dir] [-board dir] [-specs dir] [<results-dir>...]
+	return `site [-out dir] [-board dir] [-specs dir] [-url url] [<results-dir>...]
 Adds the given runs to the leaderboard archive (-board, default
 leaderboard/: run.json and steps.jsonl of each run, small enough to
 commit) and builds the website from every run in it. Run it after each
@@ -54,9 +56,13 @@ Writes to -out:
 	index.html     the method, then the results with filters
 	site.json      the numbers the page draws
 	data/*.csv     the CSV files of psts report
+	index.md       the page as Markdown, leaderboard included (also llms-full.txt)
+	llms.txt       an index of the site for AI agents
+	robots.txt, sitemap.xml, og.png, favicon.svg
 	-out           output directory (default site)
 	-board         leaderboard archive (default leaderboard; empty: use only the given runs)
-	-specs         spec directory, for the release notes (default specs)`
+	-specs         spec directory, for the release notes (default specs)
+	-url           where the site is served (default https://product-story-testsuite.wasmer.app)`
 }
 
 func (c *command) Setup(context.Context) error {
@@ -101,7 +107,9 @@ func (c *command) Run(context.Context) error {
 	if err := report.WriteCSVs(data, d); err != nil {
 		return err
 	}
-	if err := site.Write(c.out, site.Build(d, story, time.Now())); err != nil {
+	s := site.Build(d, story, time.Now())
+	s.URL = c.url
+	if err := site.Write(c.out, s); err != nil {
 		return err
 	}
 	fmt.Printf("%d run(s) → %s\n", len(d.Runs), filepath.Join(c.out, "index.html"))

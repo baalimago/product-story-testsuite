@@ -141,4 +141,21 @@ func TestWriteAndStory(t *testing.T) {
 	if !strings.Contains(string(b), `id="psts-data"`) || !strings.Contains(string(b), "</html>") || !strings.Contains(string(b), "<code>weight_kg</code>") {
 		t.Errorf("index.html is missing its data, the release notes, or is cut short")
 	}
+	for _, want := range []string{`property="og:image" content="` + URL + `/og.png"`, `name="twitter:card"`, `rel="canonical"`, `application/ld+json`, "<noscript>"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("index.html lacks %s", want)
+		}
+	}
+	for f, want := range map[string]string{
+		"robots.txt":  "Sitemap: " + URL + "/sitemap.xml",
+		"sitemap.xml": "<loc>" + URL + "/</loc>",
+		"llms.txt":    "# " + Name,
+		"index.md":    "| Rank | Language |",
+		"og.png":      "PNG",
+	} {
+		b, err := os.ReadFile(filepath.Join(dir, f))
+		if err != nil || !strings.Contains(string(b), want) {
+			t.Errorf("%s: lacks %q (%v)", f, want, err)
+		}
+	}
 }

@@ -4,8 +4,31 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="claude:viewport-fit-sides" content="cover">
-<title>Product Story Testsuite</title>
-<meta name="description" content="A leaderboard of what it costs coding agents to keep one API alive through a story of changing releases, by model, harness version and language.">
+<title>{{.Title}}</title>
+<meta name="description" content="{{.Desc}}">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<link rel="canonical" href="{{.Base}}">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="alternate" type="text/markdown" href="index.md" title="This page in Markdown">
+<link rel="sitemap" type="application/xml" href="sitemap.xml">
+<meta name="theme-color" content="#7a5af8">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Product Story Testsuite">
+<meta property="og:title" content="{{.Title}}">
+<meta property="og:description" content="{{.Desc}}">
+<meta property="og:url" content="{{.Base}}">
+<meta property="og:image" content="{{.Base}}og.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Product Story Testsuite: a coding agent builds a dog daycare API, then lives through release after release of a product owner changing their mind.">
+<meta property="og:locale" content="en_US">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{{.Title}}">
+<meta name="twitter:description" content="{{.Desc}}">
+<meta name="twitter:image" content="{{.Base}}og.png">
+<meta name="twitter:image:alt" content="Product Story Testsuite: a coding agent builds a dog daycare API, then lives through release after release of a product owner changing their mind.">
+<script type="application/ld+json">{{.LD}}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
@@ -23,3 +46,21 @@
 </body>
 </html>
 {{end}}
+
+{{/* The leaderboard as plain HTML, for crawlers and readers without
+JavaScript; the script draws the real one. */}}
+{{define "noscript"}}<noscript>
+<section class="band zone"><div class="wrap">
+<h2>Leaderboard</h2>
+<p>Ranked by releases passed (mean of complete runs), ties to the cheaper. Cost is dollars at list price for a whole run. Also as <a href="index.md">Markdown</a>.</p>
+{{- $s := .Site}}
+{{- range $i, $es := board .Site}}{{$t := index $s.Tracks $i}}
+<h3>{{$t.Label}}</h3>
+<table><thead><tr><th>Rank</th><th>Language</th><th>Model</th><th>Harness</th><th>Runs</th><th>Releases passed</th><th>Cost per run</th><th>Tokens per run</th></tr></thead><tbody>
+{{- range $es}}
+<tr><td>{{if .Rank}}{{.Rank}}{{else}}–{{end}}</td><td>{{lname $s .Lang}}</td><td>{{model .Model}}</td><td>{{harness .Harness}} {{.HarnessVersion}}</td><td>{{.Complete}}</td>{{if .Rank}}<td>{{printf "%.3g" .Passed}}/{{len $t.Versions}}</td><td>{{money .Cost}}</td><td>{{tokens .Tokens}}</td>{{else}}<td colspan="3">stopped early</td>{{end}}</tr>
+{{- end}}
+</tbody></table>
+{{- end}}
+</div></section>
+</noscript>{{end}}

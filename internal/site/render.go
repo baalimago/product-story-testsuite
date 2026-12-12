@@ -1,8 +1,6 @@
 package site
 
 import (
-	"github.com/baalimago/product-story-testsuite/internal/app"
-
 	"bytes"
 	"embed"
 	"encoding/json"
@@ -13,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/baalimago/product-story-testsuite/internal/app"
 )
 
 //go:embed assets
@@ -20,16 +20,26 @@ var assets embed.FS
 
 type pageData struct {
 	Site
-	CSS  template.CSS
-	JS   template.JS
-	Data template.HTML
+	CSS   template.CSS
+	JS    template.JS
+	Data  template.HTML
+	LD    template.JS // structured data (schema.org JSON-LD)
+	Base  string      // the site's URL, ending in /
+	Title string
+	Desc  string
 }
 
 // Write renders the page into dir as index.html, with its data beside it
-// as site.json. The page carries its own CSS, script and data, so it works
+// as site.json, and what crawlers and link previews read (seo.go). The page carries its own CSS, script and data, so it works
 // opened from disk.
 func Write(dir string, s Site) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	if s.URL == "" {
+		s.URL = URL
+	}
+	if err := writeSEO(dir, s); err != nil {
 		return err
 	}
 	css, err := assets.ReadFile("assets/site.css")
@@ -55,8 +65,11 @@ func Write(dir string, s Site) error {
 	}
 	var b bytes.Buffer
 	// json.Marshal escapes <, > and &, so the data can't end the script.
-	pd := pageData{Site: s, CSS: template.CSS(css), JS: template.JS(js),
-		Data: template.HTML(`<script type="application/json" id="psts-data">` + string(data) + `</script>`)}
+	pd := pageData{
+		Site: s, CSS: template.CSS(css), JS: template.JS(js),
+		Data: template.HTML(`<script type="application/json" id="psts-data">` + string(data) + `</script>`),
+		LD:   jsonLD(s), Base: s.base(), Title: Title, Desc: Summary,
+	}
 	if err := t.ExecuteTemplate(&b, "layout", pd); err != nil {
 		return err
 	}
@@ -72,7 +85,13 @@ var funcs = template.FuncMap{
 	"day":    func(t time.Time) string { return t.UTC().Format("2 Jan 2006") },
 	"list":   func(xs []string) string { return strings.Join(xs, ", ") },
 	// tens rounds dollars to the nearest ten: "about $130".
-	"tens": func(v float64) string { return strconv.Itoa(int(v/10+0.5) * 10) },
+	"board":   func(s Site) [][]Entry { return s.Board() },
+	"lname":   func(s Site, k string) string { return s.langName(k) },
+	"harness": harnessName,
+	"money":   money,
+	"tokens":  tokens,
+	"inc":     func(i int) int { return i + 1 },
+	"tens":    func(v float64) string { return strconv.Itoa(int(v/10+0.5) * 10) },
 	// times is a cost for n of something.
 	"times": func(v float64, n int) float64 { return v * float64(n) },
 }
