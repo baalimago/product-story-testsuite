@@ -122,6 +122,23 @@ function niceMax(v) {
   const p = Math.pow(10, Math.floor(Math.log10(v))), m = v / p;
   return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p;
 }
+// The y axis, linear or log, over the values drawn: y maps a value to a
+// pixel row, ticks are the gridline values. Log starts at the power of
+// ten under the smallest value above zero.
+function yAxis(vals, lg, H, m) {
+  const vs = vals.filter(v => v !== null && v !== undefined), hi = Math.max(0, ...vs);
+  const span = H - m.t - m.b;
+  if (lg) {
+    const pos = vs.filter(v => v > 0), lo = pos.length ? Math.pow(10, Math.floor(Math.log10(Math.min(...pos)))) : 1;
+    const top = Math.max(niceMax(hi), lo * 10), ticks = [];
+    for (let p = lo; p <= top * 1.001; p *= 10) [1, 2, 5].forEach(k => { if (p * k <= top * 1.001) ticks.push(p * k); });
+    return {y: v => H - m.b - Math.log10(Math.max(v, lo) / lo) / Math.log10(top / lo) * span, ticks};
+  }
+  const nt = niceTop(hi), ticks = [];
+  for (let v = 0; v <= nt.top + 1e-9; v += nt.step) ticks.push(v);
+  return {y: v => H - m.b - v / nt.top * span, ticks};
+}
+function markScale(lg) { document.querySelectorAll('#cost-scale button').forEach(b => b.setAttribute('aria-selected', String((b.dataset.scale === 'log') === lg))); }
 // a linear axis top just above the data, on a round step
 function niceTop(v) { const st = niceMax(v / 4); return {top: Math.ceil(v / st - 1e-9) * st || 1, step: st}; }
 function tipAt(box, html, x, y) {
@@ -196,19 +213,13 @@ function drawCost(es) {
   const m = {l: narrow ? 44 : 56, r: narrow ? 16 : labW + 36, t: 12, b: 28};
   // log only when the rows are too far apart to read on a linear axis
   // log by default only when the rows are far apart; the switch overrides
-  const ymax = Math.max(...ss.map(s => s.end)), lg = S.scale ? S.scale === 'log' : ymax / Math.min(...ss.map(s => s.end)) > 5;
-  document.querySelectorAll('#cost-scale button').forEach(b => b.setAttribute('aria-selected', String((b.dataset.scale === 'log') === lg)));
-  const lin = niceTop(ymax), ytop = lg ? niceMax(ymax) : lin.top;
-  const ylo = lg ? Math.pow(10, Math.floor(Math.log10(Math.min(...ss.flatMap(s => s.ys).filter(v => v > 0))))) : 0;
+  const lg = S.scale ? S.scale === 'log' : Math.max(...ss.map(s => s.end)) / Math.min(...ss.map(s => s.end)) > 5;
+  markScale(lg);
   const xtop = Math.max(1, vers.length - 1);
   const x = v => m.l + v / xtop * (W - m.l - m.r);
-  const y = lg ? v => H - m.b - Math.log10(Math.max(v, ylo) / ylo) / Math.log10(ytop / ylo) * (H - m.t - m.b) :
-    v => H - m.b - v / ytop * (H - m.t - m.b);
+  const ax = yAxis(ss.flatMap(s => s.ys), lg, H, m), y = ax.y;
   const svg = el('svg', {viewBox: `0 0 ${W} ${H}`});
-  const yticks = [];
-  if (lg) { for (let p = ylo; p <= ytop * 1.001; p *= 10) [1, 2, 5].forEach(k => { if (p * k <= ytop * 1.001) yticks.push(p * k); }); }
-  else for (let v = 0; v <= ytop + 1e-9; v += lin.step) yticks.push(v);
-  yticks.forEach((v, k) => {
+  ax.ticks.forEach((v, k) => {
     el('line', {x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: k ? 'var(--rule2)' : 'var(--rule)'}, svg);
     el('text', {x: m.l - 8, y: y(v) + 4, 'text-anchor': 'end'}, svg).textContent = tok(v);
   });
@@ -294,14 +305,16 @@ function drawLines(es) {
   const narrow = W < 560;
   const models = uniq(ss.map(s => s.e.model)).sort();
   const m = {l: narrow ? 44 : 56, r: narrow ? 84 : 140, t: 12, b: 28};
-  const nt = niceTop(Math.max(0, ...ss.flatMap(s => s.vals).filter(v => v !== null))), top = nt.top;
+  const lg = S.scale === 'log';
+  markScale(lg);
   const x = i => m.l + i * (W - m.l - m.r) / Math.max(1, vers.length - 1);
-  const y = v => H - m.b - v / top * (H - m.t - m.b);
+  const ax = yAxis(ss.flatMap(s => s.vals), lg, H, m), y = ax.y;
   const svg = el('svg', {viewBox: `0 0 ${W} ${H}`});
-  for (let v = 0, k = 0; v <= top + 1e-9; v += nt.step, k++) {
+  ax.ticks.forEach((v, k) => {
     el('line', {x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: k ? 'var(--rule2)' : 'var(--rule)'}, svg);
     el('text', {x: m.l - 8, y: y(v) + 4, 'text-anchor': 'end'}, svg).textContent = M.axis(v);
-  }
+  });
+  if (lg) el('text', {x: m.l + 4, y: m.t - 2}, svg).textContent = 'log scale';
   const majors = new Set(t.majors);
   vers.forEach((v, i) => { if (majors.has(i) && i > 0) el('line', {x1: x(i), x2: x(i), y1: m.t, y2: H - m.b, stroke: 'var(--rule)', 'stroke-dasharray': '3 3'}, svg); });
   xLabels(svg, vers, majors, x, H - m.b + 18, narrow);
@@ -371,8 +384,16 @@ function drawWork(es, V) {
     ['Build time', r => r.bm, v => num(v) + ' min'], ['Fix rounds', r => r.fix, num], ['Clean first try', r => r.first, v => num(v) + '/' + V],
     ['Code lines', code('lines'), int], ['Regressions', code('regressions'), num],
   ];
-  $('work').innerHTML = !live.length ? '' : `<thead><tr><th></th>${cols.map(c => `<th class="n">${esc(c[0])}</th>`).join('')}</tr></thead><tbody>` +
-    live.map(e => `<tr>${who(e)}${cols.map(c => stat(e, c[1], c[2])).join('')}</tr>`).join('') + '</tbody>';
+  // a column header sorts by it; again flips the order
+  const avgOf = (e, get) => mean(e.done.map(get).filter(v => v !== null && v !== undefined));
+  const rows = S.sort ? [...live].sort((a, b) => {
+    const k = cols[S.sort.col][1], va = avgOf(a, k), vb = avgOf(b, k);
+    return (va === null) - (vb === null) || (va - vb) * S.sort.dir;
+  }) : live;
+  const arrow = i => S.sort && S.sort.col === i ? (S.sort.dir > 0 ? ' ↑' : ' ↓') : '';
+  const aria = i => S.sort && S.sort.col === i ? ` aria-sort="${S.sort.dir > 0 ? 'ascending' : 'descending'}"` : '';
+  $('work').innerHTML = !live.length ? '' : `<thead><tr><th></th>${cols.map((c, i) => `<th class="n"${aria(i)}><button type="button" class="sort" data-col="${i}">${esc(c[0])}${arrow(i)}</button></th>`).join('')}</tr></thead><tbody>` +
+    rows.map(e => `<tr>${who(e)}${cols.map(c => stat(e, c[1], c[2])).join('')}</tr>`).join('') + '</tbody>';
   $('code-note').textContent = live.some(e => e.done.some(r => r.code)) ?
     'Clean first try: releases that passed with no fix round. Regressions: tests that passed at the end of one release and failed on the next one\'s first try.' : '';
 }
@@ -401,7 +422,7 @@ function syncTabs(es) {
 function showTab() {
   syncTabs(entriesOf(view()));
   const cum = S.metric === 'cum';
-  $('cost-view').hidden = !cum; $('cost-scale').hidden = !cum; $('lines-view').hidden = cum;
+  $('cost-view').hidden = !cum; $('lines-view').hidden = cum;
   const es = entriesOf(view());
   if (cum) drawCost(es);
   else {
@@ -417,6 +438,14 @@ function render() {
   showTab(); drawRuns(es); drawWork(es, V);
 }
 syncFilters();
+$('work').addEventListener('click', ev => {
+  const b = ev.target.closest('button.sort');
+  if (!b) return;
+  const col = +b.dataset.col;
+  S.sort = S.sort && S.sort.col === col ? {col, dir: -S.sort.dir} : {col, dir: 1};
+  const es = entriesOf(view()), t = tracks.find(t => t.key === S.track);
+  drawWork(es, t ? t.versions.length : 0);
+});
 $('f-metric').addEventListener('change', ev => { S.metric = ev.target.value; showTab(); });
 [['f-run', 'run'], ['f-track', 'track'], ['f-model', 'model'], ['f-hv', 'hv'], ['f-lang', 'lang'], ['f-group', 'group']].forEach(([id, k]) => {
   $(id).addEventListener('change', ev => { S[k] = ev.target.value; syncFilters(); render(); });
@@ -425,7 +454,7 @@ document.querySelectorAll('.seg').forEach(seg => seg.addEventListener('click', e
   const b = ev.target.closest('button');
   if (!b) return;
   seg.querySelectorAll('button').forEach(o => o.setAttribute('aria-selected', o === b ? 'true' : 'false'));
-  if (b.dataset.scale) { S.scale = b.dataset.scale; drawCost(entriesOf(view())); return; }
+  if (b.dataset.scale) { S.scale = b.dataset.scale; showTab(); return; }
   S.metric = b.dataset.metric;
   showTab();
 }));

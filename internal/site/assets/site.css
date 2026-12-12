@@ -267,3 +267,6 @@ h2.tk-sec{font-family:var(--tf)!important}
 .pick select{font:inherit;font-size:15px;font-weight:500;color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:5px;padding:7px 10px;min-height:40px;max-width:min(86vw,420px)}
 .mpick{display:none;margin-bottom:10px}
 @media(max-width:760px){.seg.tabs{display:none}.mpick{display:flex}}
+.data button.sort{font:inherit;color:inherit;background:none;border:0;padding:4px 0;cursor:pointer;white-space:nowrap}
+.data button.sort:hover{color:var(--ink);text-decoration:underline}
+.data th[aria-sort] button.sort{color:var(--ink)}
