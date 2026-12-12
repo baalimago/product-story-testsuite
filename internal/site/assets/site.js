@@ -14,7 +14,9 @@ const langName = k => (langs[k] || {name: k}).name;
 const modelName = m => {
   if (!m) return 'model unknown';
   const x = /^claude-([a-z]+)-(\d+)(?:-(\d+))?$/.exec(m);
-  return x ? x[1][0].toUpperCase() + x[1].slice(1) + ' ' + x[2] + (x[3] ? '.' + x[3] : '') : m;
+  if (x) return x[1][0].toUpperCase() + x[1].slice(1) + ' ' + x[2] + (x[3] ? '.' + x[3] : '');
+  const g = /^gpt-([\d.]+)(?:-([a-z]+))?$/.exec(m);
+  return g ? 'GPT-' + g[1] + (g[2] ? ' ' + g[2][0].toUpperCase() + g[2].slice(1) : '') : m;
 };
 const harnessName = h => h === 'claude-code' ? 'Claude Code' : h;
 const runDate = r => new Date(r.started).toLocaleString('en-GB', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'UTC'});
@@ -36,10 +38,12 @@ const METRICS = {
 const runs = (D.runs || []).map(r => {
   let sum = 0;
   r.cum = r.cells.map(c => c.s === 'none' ? null : (sum += c.t));
+  let mins = 0;
+  r.cumM = r.cells.map(c => c.s === 'none' ? null : (mins += c.m || 0));
   return r;
 });
 const tracks = D.tracks || [];
-const S = {track: tracks.length ? tracks[0].key : '', model: '', hv: '', lang: '', metric: 'cum', order: 'cost', group: ''};
+const S = {track: tracks.length ? tracks[0].key : '', model: '', hv: '', lang: '', metric: 't', order: 'cost', group: '', x: 'rel', log: true};
 
 // filters
 function fill(sel, opts, value) {
@@ -99,39 +103,10 @@ function shortLabel(e, es) {
   if (S.group) return title(e);
   const parts = [langName(e.lang)];
   if (uniq(es.map(x => x.model)).length > 1) parts.push(modelName(e.model));
-  if (uniq(es.map(x => x.hv)).length > 1) parts.push(e.hv);
+  // the harness by name; its version only where one harness ran in several
+  const hs = uniq(es.map(x => x.harness)), many = uniq(es.filter(x => x.harness === e.harness).map(x => x.hv)).length > 1;
+  if (hs.length > 1 || many) parts.push(harnessName(e.harness) + (many ? ' ' + e.hv : ''));
   return parts.join(' · ');
-}
-
-// leaderboard
-function drawRank(es, V) {
-  const box = $('board-rank');
-  if (!es.length) { box.innerHTML = '<p class="empty">No runs match these filters.</p>'; $('lead-title').textContent = 'Leaderboard'; return; }
-  const top = es[0];
-  // When every entry passes every release the bars would all be full:
-  // they show what a run costs instead, a mark per run.
-  const level = es.every(e => e.passed === null || e.passed === V);
-  const byTime = S.order === 'time', val = x => byTime ? x.hours : x.cost, fmt = byTime ? mins : money;
-  const cmax = Math.max(...es.flatMap(e => e.done.map(val)), 0) || 1;
-  $('lead-sub').textContent = level ? `Every run passed all ${V} releases, so the order is by ${byTime ? 'agent time' : 'cost'}. Bars are the mean ${byTime ? 'agent time' : 'spend'} of a run, with a mark per run.` :
-    `Releases passed, mean of complete runs. Ties go to the ${byTime ? 'faster' : 'cheaper'}.`;
-  $('lead-title').textContent = top.passed === null ? 'Leaderboard' : level && es.length > 1 ?
-    `${S.group ? title(top) : langOf(top) + ' on ' + modelOf(top)} is ${byTime ? 'fastest' : 'cheapest'}: ${fmt(val(top))} a run` :
-    `${S.group ? title(top) : langOf(top) + ' on ' + modelOf(top)} leads: ${num(top.passed)} of ${V} releases` + (top.done.length === 1 ? ' (1 run)' : '');
-  let rank = 0;
-  box.innerHTML = es.map(e => {
-    const ok = e.passed !== null;
-    if (ok) rank++;
-    const at = r => level ? 100 * val(r) / cmax : 100 * r.passed / V;
-    const ticks = e.done.map(r => `<span class="tick" style="left:calc(${at(r)}% - 1px)"></span>`).join('');
-    const more = ok && level && e !== top && val(top) ? ` · +${Math.round(100 * (val(e) / val(top) - 1))}%` : '';
-    return `<div class="rk" role="listitem">
-      <span class="n">${ok ? rank : '–'}</span>
-      <span class="who"><span class="sw s${e.sw}"></span>${esc(title(e))}<small>${esc(detail(e))}</small></span>
-      <span class="val">${ok ? (level ? `<b>${fmt(val(e))}</b>${more} · ${byTime ? money(e.cost) : mins(e.hours)} · ${tok(e.tokens)} tokens · ${num(e.passed)}/${V}` : `<b>${num(e.passed)}</b>/${V} · ${money(e.cost)} · ${mins(e.hours)}`) + ` · ${e.done.length} run${e.done.length === 1 ? '' : 's'}` : 'stopped early'}</span>
-      <span class="track2${level ? ' plain' : ''}" style="--n:${V}"><span class="fill s${e.sw}" style="width:${ok ? (level ? 100 * val(e) / cmax : 100 * e.passed / V) : 0}%"></span>${level ? '' : '<span class="ticks"></span>'}${e.done.length > 1 || level ? ticks : ''}</span>
-    </div>`;
-  }).join('');
 }
 
 // svg helpers
@@ -156,64 +131,131 @@ function tipAt(box, html, x, y) {
 }
 function hideTip(box) { const t = box.querySelector('.tip'); if (t) t.hidden = true; }
 
-// cost against the second measure: fix rounds when every run passed every
-// release (then distance says nothing), releases passed otherwise
-function drawScatter(rs, es, V) {
-  const box = $('scatter');
+// the lead chart: tokens spent so far, by release or by agent time
+function drawCost(es) {
+  const box = $('cost'), t = tracks.find(t => t.key === S.track);
   const W = box.clientWidth, H = box.clientHeight;
   box.innerHTML = '';
-  if (!W || !rs.length) return;
-  const level = rs.every(r => r.passed === V);
-  $('scatter-title').textContent = level ? 'Cost against fix rounds' : 'Cost against distance';
-  $('scatter-sub').textContent = level ? 'One dot per run. Left is cheaper, down needed fewer second tries.' : 'One dot per run. Up and left is better.';
-  const m = {l: 40, r: 16, t: 16, b: 42};
-  const costs = rs.map(r => r.cost), lo = Math.min(...costs), hi = Math.max(...costs);
-  // The axis covers the runs, not zero to the dearest: the differences are the point.
-  const stepX = niceMax((hi - lo || hi || 1) / 4);
-  const x0 = level ? Math.max(0, Math.floor(lo / stepX - 0.3) * stepX) : 0;
-  const x1 = level ? Math.ceil(hi / stepX + 0.3) * stepX : niceMax(hi * 1.05);
-  const yval = r => level ? r.fix : r.passed;
-  const ytop = level ? Math.max(4, Math.max(...rs.map(r => r.fix)) + 1) : V;
-  const x = v => m.l + (v - x0) / (x1 - x0) * (W - m.l - m.r), y = v => H - m.b - v / ytop * (H - m.t - m.b);
+  if (!W || !t) return;
+  const vers = t.versions, byTime = S.x === 'time';
+  const avg = (e, f) => vers.map((_, i) => { const xs = e.done.map(r => r[f][i]).filter(v => v !== null && v !== undefined); return xs.length ? mean(xs) : null; });
+  const ss = es.filter(e => e.done.length).map(e => ({e, ys: avg(e, 'cum'), ms: avg(e, 'cumM')}))
+    .map(s => ({...s, xs: byTime ? s.ms : s.ys.map((_, i) => i)})).filter(s => s.ys.some(v => v !== null));
+  if (!ss.length) { box.innerHTML = '<p class="empty">No complete runs match these filters.</p>'; $('cost-title').textContent = 'Cost in tokens'; $('cost-sub').textContent = ''; return; }
+  ss.forEach(s => { s.li = s.ys.map((v, i) => v === null ? -1 : i).filter(i => i >= 0).pop(); s.end = s.ys[s.li]; s.mins = s.ms[s.li]; });
+  // the fewest tokens over the whole story, among those that got as far as anyone
+  const far = Math.max(...ss.map(s => s.li));
+  const best = ss.filter(s => s.li === far).sort((a, b) => a.end - b.end)[0];
+  const worst = ss.filter(s => s.li === far).sort((a, b) => b.end - a.end)[0];
+  const name = s => S.group ? title(s.e) : shortLabel(s.e, es);
+  $('cost-title').textContent = ss.length > 1 ? `${name(best)} spends the fewest tokens: ${tok(best.end)}` : `${name(best)}: ${tok(best.end)} tokens`;
+  $('cost-sub').textContent = (byTime ? 'Each dot is a release, at the agent minutes and tokens spent so far. Lower is cheaper, further left is faster.' :
+    'Tokens through the meter so far, every fix round counted: input, output and cache. A steep step is a release that hurt.') +
+    (ss.length > 1 && worst !== best ? ` The dearest, ${name(worst)}, spends ${num(worst.end / best.end)}× as much.` : '');
+  const narrow = W < 640;
+  const labW = narrow ? 0 : Math.min(300, Math.max(...ss.map(s => name(s).length)) * 7.2 + 64);
+  const m = {l: narrow ? 44 : 56, r: narrow ? 16 : labW + 36, t: 12, b: byTime ? 40 : 28};
+  const ytop = niceMax(Math.max(...ss.map(s => s.end))), lg = S.log;
+  const ylo = lg ? Math.pow(10, Math.floor(Math.log10(Math.min(...ss.flatMap(s => s.ys).filter(v => v > 0))))) : 0;
+  const tmax = Math.max(...ss.map(s => s.mins || 0)) || 1, xstep = niceMax(tmax / 4);
+  const xtop = byTime ? Math.ceil(tmax / xstep) * xstep : Math.max(1, vers.length - 1);
+  const x = v => m.l + v / xtop * (W - m.l - m.r);
+  const y = lg ? v => H - m.b - Math.log10(Math.max(v, ylo) / ylo) / Math.log10(ytop / ylo) * (H - m.t - m.b) :
+    v => H - m.b - v / ytop * (H - m.t - m.b);
   const svg = el('svg', {viewBox: `0 0 ${W} ${H}`});
-  const nx = level ? Math.round((x1 - x0) / stepX) : 4;
-  for (let k = 0; k <= nx; k++) {
-    const v = x0 + (x1 - x0) * k / nx;
-    el('line', {x1: x(v), x2: x(v), y1: m.t, y2: H - m.b, stroke: 'var(--rule2)'}, svg);
-    el('text', {x: x(v), y: H - m.b + 17, 'text-anchor': 'middle'}, svg).textContent = '$' + num(v);
-  }
-  const step = level ? (ytop > 8 ? 2 : 1) : V > 10 ? 5 : 2;
-  for (let v = 0; v <= ytop; v += step) {
-    el('line', {x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: v ? 'var(--rule2)' : 'var(--rule)'}, svg);
-    el('text', {x: m.l - 8, y: y(v) + 4, 'text-anchor': 'end'}, svg).textContent = v;
-  }
-  el('text', {x: W - m.r, y: H - 6, 'text-anchor': 'end'}, svg).textContent = 'spend per run →';
-  if (level) el('text', {x: m.l + 4, y: m.t - 4}, svg).textContent = '↑ fix rounds in the run';
-  else {
-    el('line', {x1: m.l, x2: W - m.r, y1: y(V), y2: y(V), stroke: 'var(--rule)', 'stroke-dasharray': '3 3'}, svg);
-    el('text', {x: m.l + 4, y: y(V) - 6}, svg).textContent = 'all ' + V + ' releases';
-  }
-  // runs with the same numbers sit side by side, not on top of each other
-  const seen = {};
-  rs.forEach(r => {
-    const c = `var(--s${slot(r.lang)})`;
-    const k = Math.round(x(r.cost) / 10) + '|' + yval(r), n = seen[k] = (seen[k] || 0) + 1;
-    const cx = x(r.cost), cy = y(yval(r)) - (n - 1) * 5;
-    const d = el('circle', {cx, cy, r: 7, fill: r.complete ? c : 'var(--bg)', stroke: r.complete ? 'var(--bg)' : c, 'stroke-width': 2, tabindex: 0}, svg);
-    const show = () => tipAt(box, `<b>${esc(langName(r.lang))}</b><div class="row thin"><span>${esc(modelName(r.model))} · ${esc(harnessName(r.harness))} ${esc(r.hv)}</span></div><div class="row"><span>Releases passed</span><span>${r.passed}/${V}</span></div><div class="row"><span>Fix rounds</span><span>${r.fix}</span></div><div class="row"><span>Spend</span><span>${money(r.cost)}</span></div><div class="row"><span>Tokens</span><span>${tok(r.tokens)}</span></div><div class="row thin"><span>${esc(runDate(r))} UTC${r.complete ? '' : ' · stopped'}</span></div>`, cx, cy);
-    d.addEventListener('pointerenter', show); d.addEventListener('focus', show);
-    d.addEventListener('pointerleave', () => hideTip(box)); d.addEventListener('blur', () => hideTip(box));
+  const yticks = [];
+  if (lg) { for (let p = ylo; p <= ytop * 1.001; p *= 10) [1, 2, 5].forEach(k => { if (p * k <= ytop * 1.001) yticks.push(p * k); }); }
+  else for (let k = 0; k <= 4; k++) yticks.push(ytop * k / 4);
+  yticks.forEach((v, k) => {
+    el('line', {x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: k ? 'var(--rule2)' : 'var(--rule)'}, svg);
+    el('text', {x: m.l - 8, y: y(v) + 4, 'text-anchor': 'end'}, svg).textContent = tok(v);
   });
-  // a legend, since dots of one language spread out
-  const langsIn = uniq(rs.map(r => r.lang));
-  let lx = m.l + 4;
-  langsIn.forEach(l => {
-    el('circle', {cx: lx + 5, cy: H - 8, r: 5, fill: `var(--s${slot(l)})`}, svg);
-    const tx = el('text', {x: lx + 14, y: H - 4}, svg);
-    tx.textContent = langName(l);
-    lx += 26 + langName(l).length * 7;
+  el('text', {x: m.l + 4, y: m.t - 2}, svg).textContent = '↑ tokens so far' + (lg ? ', log scale' : '');
+  const majors = new Set(t.majors);
+  if (byTime) {
+    for (let v = 0, k = 0; v <= xtop + 1e-9; v += xstep, k++) {
+      if (k) el('line', {x1: x(v), x2: x(v), y1: m.t, y2: H - m.b, stroke: 'var(--rule2)'}, svg);
+      el('text', {x: x(v), y: H - m.b + 18, 'text-anchor': 'middle'}, svg).textContent = num(v);
+    }
+    el('text', {x: W - m.r, y: H - 4, 'text-anchor': 'end'}, svg).textContent = 'agent minutes so far →';
+  } else {
+    vers.forEach((v, i) => {
+      if (majors.has(i) && i > 0) el('line', {x1: x(i), x2: x(i), y1: m.t, y2: H - m.b, stroke: 'var(--rule)', 'stroke-dasharray': '3 3'}, svg);
+      const lastClose = i === vers.length - 1 && majors.has(i - 1) && x(i) - x(i - 1) < 44;
+      if ((!narrow || majors.has(i) || i === vers.length - 1) && !(narrow && lastClose)) {
+        const tx = el('text', {x: x(i), y: H - m.b + 18, 'text-anchor': 'middle'}, svg);
+        tx.textContent = v;
+        if (majors.has(i)) tx.setAttribute('class', 'lab');
+      }
+    });
+  }
+  const models = uniq(ss.map(s => s.e.model));
+  // the cheapest is drawn last, so it sits on top
+  ss.sort((a, b) => b.end - a.end).forEach(s => {
+    const g = el('g', {class: 'ser'}, svg);
+    s.g = g;
+    const c = `var(--s${s.e.sw})`, dash = ['', '6 4', '2 3', '10 3 2 3'][models.indexOf(s.e.model) % 4];
+    let d = '', pen = false;
+    s.ys.forEach((v, i) => {
+      if (v === null || s.xs[i] === null) { pen = false; return; }
+      d += (pen ? 'L' : 'M') + x(s.xs[i]).toFixed(1) + ' ' + y(v).toFixed(1); pen = true;
+    });
+    el('path', {d, fill: 'none', stroke: c, 'stroke-width': 2.5, 'stroke-dasharray': dash, 'stroke-linejoin': 'round'}, g);
+    s.ys.forEach((v, i) => { if (v !== null && s.xs[i] !== null) el('circle', {cx: x(s.xs[i]), cy: y(v), r: 3.5, fill: c, stroke: 'var(--bg)', 'stroke-width': 1.5}, g); });
   });
+  // labels at the line ends, kept apart and inside the chart
+  if (!narrow) {
+    const ends = ss.map(s => ({s, yy: y(s.end)})).sort((a, b) => a.yy - b.yy), gap = 17;
+    for (let i = 1; i < ends.length; i++) ends[i].yy = Math.max(ends[i].yy, ends[i - 1].yy + gap);
+    const over = ends.length ? ends[ends.length - 1].yy - (H - m.b) : 0;
+    if (over > 0) ends.forEach(o => { o.yy -= over; });
+    for (let i = ends.length - 2; i >= 0; i--) ends[i].yy = Math.min(ends[i].yy, ends[i + 1].yy - gap);
+    ends.forEach(o => {
+      const tx = el('text', {x: W - m.r + 34, y: o.yy + 4, class: 'lab'}, o.s.g);
+      tx.textContent = name(o.s);
+      el('text', {x: W - 2, y: o.yy + 4, 'text-anchor': 'end'}, o.s.g).textContent = tok(o.s.end);
+      el('path', {d: `M${x(o.s.xs[o.s.li]) + 6} ${y(o.s.end)}H${W - m.r + 6}C${W - m.r + 18} ${y(o.s.end)} ${W - m.r + 14} ${o.yy} ${W - m.r + 30} ${o.yy}`, fill: 'none', stroke: `var(--s${o.s.e.sw})`, 'stroke-width': 1.5, 'stroke-dasharray': byTime ? '1 4' : '', opacity: byTime ? .5 : .6}, o.s.g);
+    });
+  }
+  const cross = el('line', {y1: m.t, y2: H - m.b, stroke: 'var(--ink)', opacity: 0}, svg);
   box.appendChild(svg);
+  const focus = s => { svg.classList.toggle('focus', !!s); ss.forEach(o => o.g.classList.toggle('on', o === s)); };
+  const row = (s, v, on) => `<div class="row${on ? ' on' : ''}"><span><span class="sw s${s.e.sw}"></span>${esc(name(s))}</span><span>${tok(v)}</span></div>`;
+  const move = ev => {
+    const r = svg.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
+    if (byTime) {
+      // the nearest dot
+      let hit = null, dd = Infinity;
+      ss.forEach(s => s.ys.forEach((v, i) => {
+        if (v === null || s.xs[i] === null) return;
+        const d2 = (x(s.xs[i]) - px) ** 2 + (y(v) - py) ** 2;
+        if (d2 < dd) { dd = d2; hit = {s, i}; }
+      }));
+      if (!hit || dd > 60 * 60) { focus(null); hideTip(box); return; }
+      const {s, i} = hit;
+      focus(s);
+      tipAt(box, `<b>${esc(vers[i])}</b><div class="row thin"><span>${esc(name(s))}</span></div><div class="row"><span>Tokens so far</span><span>${tok(s.ys[i])}</span></div><div class="row"><span>Agent time so far</span><span>${num(s.xs[i])} min</span></div>`, x(s.xs[i]), y(s.ys[i]));
+      return;
+    }
+    const i = Math.max(0, Math.min(vers.length - 1, Math.round((px - m.l) / ((W - m.l - m.r) / Math.max(1, vers.length - 1)))));
+    if (px > W - m.r + 20) {
+      // over the labels: the nearest label's line
+      const lab = [...svg.querySelectorAll('.ser')].map((g, k) => ({k, t: g.querySelector('text.lab')})).filter(o => o.t);
+      let near = null, dd = Infinity;
+      lab.forEach(o => { const d = Math.abs(+o.t.getAttribute('y') - 4 - py); if (d < dd) { dd = d; near = ss[o.k]; } });
+      focus(dd < 12 ? near : null); hideTip(box); cross.setAttribute('opacity', 0);
+      return;
+    }
+    cross.setAttribute('x1', x(i)); cross.setAttribute('x2', x(i)); cross.setAttribute('opacity', .3);
+    const at = ss.filter(s => s.ys[i] !== null);
+    let near = null, dd = Infinity;
+    at.forEach(s => { const d = Math.abs(y(s.ys[i]) - py); if (d < dd) { dd = d; near = s; } });
+    focus(dd < 24 ? near : null);
+    const rows = at.sort((a, b) => b.ys[i] - a.ys[i]).map(s => row(s, s.ys[i], s === near && dd < 24)).join('');
+    tipAt(box, `<b>${esc(vers[i])}</b>${rows || '<div class="row thin"><span>no data</span></div>'}`, x(i), m.t);
+  };
+  svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move);
+  svg.addEventListener('pointerleave', () => { hideTip(box); focus(null); cross.setAttribute('opacity', 0); });
 }
 
 // through the story
@@ -376,7 +418,7 @@ function render() {
   const rs = view(), es = entriesOf(rs);
   const t = tracks.find(t => t.key === S.track), V = t ? t.versions.length : 0;
   $('f-count').textContent = `${rs.length} run${rs.length === 1 ? '' : 's'}`;
-  drawRank(es, V); drawScatter(rs, es, V); drawLines(es); drawRuns(es); drawWork(es, V); drawSims(es); drawTable(es, V);
+  drawCost(es); drawLines(es); drawRuns(es); drawWork(es, V); drawSims(es); drawTable(es, V);
 }
 syncFilters();
 [['f-track', 'track'], ['f-model', 'model'], ['f-hv', 'hv'], ['f-lang', 'lang'], ['f-group', 'group']].forEach(([id, k]) => {
@@ -386,14 +428,15 @@ document.querySelectorAll('.seg').forEach(seg => seg.addEventListener('click', e
   const b = ev.target.closest('button');
   if (!b) return;
   seg.querySelectorAll('button').forEach(o => o.setAttribute('aria-selected', o === b ? 'true' : 'false'));
-  if (b.dataset.order) { S.order = b.dataset.order; render(); return; }
+  if (b.dataset.x) { S.x = b.dataset.x; drawCost(entriesOf(view())); return; }
+  if (b.dataset.scale) { S.log = b.dataset.scale === 'log'; drawCost(entriesOf(view())); return; }
   S.metric = b.dataset.metric;
   drawLines(entriesOf(view()));
 }));
 render();
 let pending = 0;
-const ro = new ResizeObserver(() => { cancelAnimationFrame(pending); pending = requestAnimationFrame(() => { const rs = view(), es = entriesOf(rs), t = tracks.find(t => t.key === S.track); drawScatter(rs, es, t ? t.versions.length : 0); drawLines(es); }); });
-ro.observe($('scatter')); ro.observe($('lines'));
+const ro = new ResizeObserver(() => { cancelAnimationFrame(pending); pending = requestAnimationFrame(() => { const es = entriesOf(view()); drawCost(es); drawLines(es); }); });
+ro.observe($('cost')); ro.observe($('lines'));
 // Release cards are fixed so the track's sideways scroll never clips them.
 for (const li of document.querySelectorAll('.track li')) {
   const pop = li.querySelector('.pop'); if (!pop) continue;

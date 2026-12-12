@@ -67,31 +67,27 @@
       <output id="f-count" aria-live="polite"></output>
     </form>
 
-    <div class="grid2">
-      <div class="panel">
-        <div class="panel-head">
-          <h2><span class="tk-gk">KNL-201</span><span id="lead-title">Leaderboard</span></h2>
-          <div class="seg" role="tablist" aria-label="Order">
-            <button type="button" role="tab" data-order="cost" aria-selected="true">By cost</button>
-            <button type="button" role="tab" data-order="time">By time</button>
-          </div>
+    <div class="panel lead">
+      <div class="panel-head">
+        <h2><span class="tk-gk">KNL-201</span><span id="cost-title">Cost in tokens</span></h2>
+        <div class="seg" role="tablist" aria-label="Across">
+          <button type="button" role="tab" data-x="rel" aria-selected="true">By release</button>
+          <button type="button" role="tab" data-x="time">By agent time</button>
         </div>
-        <p class="sub" id="lead-sub">Releases passed, mean of complete runs. Ties go to the cheaper.</p>
-        <div id="board-rank" class="rank" role="list"></div>
+        <div class="seg" role="tablist" aria-label="Scale">
+          <button type="button" role="tab" data-scale="log" aria-selected="true">Log</button>
+          <button type="button" role="tab" data-scale="lin">Linear</button>
+        </div>
       </div>
-      <div class="panel">
-        <h2><span class="tk-gk">KNL-202</span><span id="scatter-title">Cost against distance</span></h2>
-        <p class="sub" id="scatter-sub">One dot per run. Up and left is better.</p>
-        <div class="fig" id="scatter" role="img" aria-label="Spend per run against releases passed"></div>
-      </div>
+      <p class="sub" id="cost-sub"></p>
+      <div class="fig lead" id="cost" role="img" aria-label="Tokens spent so far, release by release"></div>
     </div>
 
     <div class="panel">
       <div class="panel-head">
-        <h2><span class="tk-gk">KNL-203</span>Through the story</h2>
+        <h2><span class="tk-gk">KNL-202</span>Through the story</h2>
         <div class="seg" role="tablist" aria-label="Measure">
-          <button type="button" role="tab" data-metric="cum" aria-selected="true">Cost in tokens</button>
-          <button type="button" role="tab" data-metric="t">Tokens per release</button>
+          <button type="button" role="tab" data-metric="t" aria-selected="true">Tokens per release</button>
           <button type="button" role="tab" data-metric="c">Spend per release</button>
           <button type="button" role="tab" data-metric="m">Agent minutes</button>
           <button type="button" role="tab" data-metric="b">Build time</button>
@@ -107,7 +103,7 @@
     </div>
 
     <div class="panel">
-      <h2><span class="tk-gk">KNL-204</span>Every run, release by release</h2>
+      <h2><span class="tk-gk">KNL-203</span>Every run, release by release</h2>
       <div class="scroll"><div id="runs" class="board" role="table" aria-label="Every run, release by release"></div></div>
       <ul class="legend">
         <li><span class="c first">✓</span>first try</li>
@@ -119,7 +115,7 @@
     </div>
 
     <div class="panel">
-      <h2><span class="tk-gk">KNL-205</span>The work and the code</h2>
+      <h2><span class="tk-gk">KNL-204</span>The work and the code</h2>
       <p class="sub">Means over complete runs; hover a number for its range. Code numbers are from the workspace at the last release.</p>
       <div class="scroll"><table class="data" id="work"></table></div>
       <div class="scroll"><table class="data" id="code"></table></div>
@@ -127,7 +123,7 @@
     </div>
 
     <div class="panel">
-      <h2><span class="tk-gk">KNL-206</span>How alike the solutions are</h2>
+      <h2><span class="tk-gk">KNL-205</span>How alike the solutions are</h2>
       <p class="sub">Runs of the same language, model and harness, compared pair by pair at the last release: the share of five-token sequences two solutions have in common, with comments, layout and string contents left out. 100% is the same code.</p>
       <div id="sims" class="sims"></div>
     </div>

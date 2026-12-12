@@ -86,13 +86,17 @@ figcaption{font-size:14px;color:var(--muted);margin-bottom:10px}
 .filters output{font-size:14px;color:var(--muted);padding-bottom:10px;margin-left:auto}
 
 /* panels */
-.grid2{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin-bottom:16px}
-@media(min-width:960px){.grid2{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}}
 .panel{border:1px solid var(--rule);border-radius:8px;padding:16px;background:var(--bg);margin-bottom:16px}
-.grid2 .panel{margin:0}
 .panel-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
+.panel-head h2{margin-right:auto}
 .fig{position:relative;min-height:300px}
 .fig.tall{min-height:clamp(300px,38vw,420px)}
+.fig.lead{min-height:clamp(360px,46vw,540px)}
+.fig .ser{transition:opacity .12s}
+.fig svg.focus .ser{opacity:.15}
+.fig svg.focus .ser.on{opacity:1}
+.fig svg.focus .ser.on path{stroke-width:3.5}
+.tip .row.on{font-weight:600}
 .fig>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .fig text{font:13px Inter,system-ui,sans-serif;fill:var(--muted)}
 .fig text.lab{fill:var(--ink);font-weight:500}
@@ -109,20 +113,6 @@ figcaption{font-size:14px;color:var(--muted);margin-bottom:10px}
 .seg button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:7px;background:var(--s4);flex:none}
 .s0{background:var(--s0)}.s1{background:var(--s1)}.s2{background:var(--s2)}.s3{background:var(--s3)}
-
-/* leaderboard rows */
-.rank{display:grid;gap:16px}
-.rk{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:2px 10px;align-items:center}
-.rk .n{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;font-size:18px;color:var(--muted);text-align:right;grid-row:1/3}
-.rk:first-child .n{color:var(--ink)}
-.rk .who{font-size:15px;font-weight:500;display:flex;align-items:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.rk .who small{color:var(--muted);font-weight:400;margin-left:6px;overflow:hidden;text-overflow:ellipsis}
-.rk .val{font-size:14px;color:var(--muted);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
-.rk .val b{color:var(--ink);font-size:16px}
-.rk .track2{grid-column:2/4;position:relative;height:12px;background:var(--none);border-radius:3px}
-.rk .fill{position:absolute;left:0;top:0;bottom:0;border-radius:3px;opacity:.9}
-.rk .tick{position:absolute;top:-3px;width:2px;height:18px;background:var(--ink);opacity:.55;border-radius:1px}
-.rk .ticks{position:absolute;inset:0;background:repeating-linear-gradient(90deg,transparent 0 calc(100%/var(--n) - 1px),var(--bg) calc(100%/var(--n) - 1px) calc(100%/var(--n)))}
 
 /* release board */
 .board{display:grid;grid-template-columns:minmax(150px,230px) repeat(var(--n),minmax(34px,1fr));gap:3px;min-width:760px;padding-bottom:4px}
@@ -153,7 +143,7 @@ table.data{width:100%;border-collapse:collapse;font-size:14px;margin-top:12px}
 .data .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 
 .foot{font-size:14px;color:var(--muted);padding-bottom:calc(32px + env(safe-area-inset-bottom,0px))}
-@media(max-width:600px){.board{grid-template-columns:110px repeat(var(--n),minmax(34px,1fr));min-width:660px}.stations{grid-template-columns:repeat(2,minmax(0,1fr))}.stations li::after{display:none}.stations .next{grid-column:span 2}.filters{position:static}.filters label{flex:1 1 40%}.filters select{width:100%}.filters output{width:100%;margin:0;padding:0}.rk .who small{display:none}}
+@media(max-width:600px){.board{grid-template-columns:110px repeat(var(--n),minmax(34px,1fr));min-width:660px}.stations{grid-template-columns:repeat(2,minmax(0,1fr))}.stations li::after{display:none}.stations .next{grid-column:span 2}.filters{position:static}.filters label{flex:1 1 40%}.filters select{width:100%}.filters output{width:100%;margin:0;padding:0}}
 .track .pop em{display:block;font-style:normal;color:var(--muted);margin-top:4px}
 .track .pv{display:block;font-family:"JetBrains Mono",monospace;font-weight:500;font-size:15px}
 .track .pv small{font-family:Inter,sans-serif;font-weight:400;color:var(--muted);margin-left:6px}
@@ -179,7 +169,7 @@ table.data{width:100%;border-collapse:collapse;font-size:14px;margin-top:12px}
 
 /* ===== tracker theme ===== */
 /* ===== shared tracker chrome (all four variants) ===== */
-body,h1,h2,.brand,.stations b,.rk .n,select,button,.fig text{font-family:var(--tf)!important;letter-spacing:0}
+body,h1,h2,.brand,.stations b,select,button,.fig text{font-family:var(--tf)!important;letter-spacing:0}
 .tk-av{width:28px;height:28px;border-radius:50%;display:inline-grid;place-items:center;font-size:11px;font-weight:700;color:#fff;background:var(--av,#6554c0);flex:none}
 .tk-crumb{font-size:14px;color:var(--muted);margin-bottom:10px}
 .tk-crumb a{color:var(--muted);text-decoration:none}.tk-crumb a:hover{text-decoration:underline}
@@ -232,8 +222,7 @@ figcaption{font-size:13px}
 .seg{gap:0;border-bottom:2px solid var(--rule)}
 .seg button{border:0;border-radius:0;background:transparent;color:var(--muted);font-weight:500;margin-bottom:-2px;border-bottom:2px solid transparent}
 .seg button[aria-selected=true]{background:transparent;color:var(--acc);border-bottom-color:var(--acc)}
-.c,.rk .track2,.rk .fill{border-radius:3px}
-.rk .who .sw{width:22px;height:22px;border-radius:50%}
+.c{border-radius:3px}
 .tablev summary{font-size:14px}
 
 /* ===== 4. Sprint board: sticky-note kanban, story points everywhere ===== */
@@ -242,7 +231,6 @@ figcaption{font-size:13px}
 .stations li:nth-child(even){transform:rotate(1.2deg);background:#d9f7ff}
 .stations .agent{background:#ffd8ec}
 .panel{border:0;border-radius:10px;box-shadow:0 1px 3px rgba(16,24,40,.1),0 1px 2px rgba(16,24,40,.06);border-top:4px solid var(--c,#7a5af8)}
-.grid2 .panel:nth-child(2){--c:#2e90fa}
 .panel:nth-of-type(3){--c:#12b76a}
 .filters select{border-radius:999px;border:1px solid var(--rule)}
 .lede{background:#fff8c5;border-left-color:#f5b400;box-shadow:0 2px 6px rgba(0,0,0,.08);transform:rotate(-.4deg)}
