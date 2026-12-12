@@ -93,3 +93,9 @@ script).
 `wasmer/static-web-server` (`wasmer.toml`). It needs the `wasmer` CLI and
 `wasmer login`. Each deploy publishes the package with its patch version
 bumped, which rewrites `version` in `wasmer.toml`.
+
+Every push to `main` also deploys: `.github/workflows/deploy-site.yml`
+runs `make site` and `wasmer deploy` with the repository secret
+`WASMER_TOKEN` (a Wasmer API token for the app's owner). It sets the
+package's patch version to the current Unix time instead of `--bump`, so
+each run publishes a new version without committing `wasmer.toml`.

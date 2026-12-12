@@ -1,0 +1,55 @@
+# Deploy the leaderboard page to Wasmer Edge on every push to main:
+# build psts, build site/ from the committed leaderboard/ archive with
+# 'psts site', then 'wasmer deploy' the app in app.yaml (wasmer.toml).
+# Needs the repository secret WASMER_TOKEN (an API token from
+# wasmer.io/settings/access-tokens for the account that owns the app).
+name: Deploy site
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One deploy at a time, in push order.
+concurrency:
+  group: deploy-site
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build the page
+        run: make site
+
+      - uses: wasmerio/setup-wasmer@v3.1
+
+      # The package version must be new on every publish. CI starts from
+      # the committed wasmer.toml each time, so --bump would try the same
+      # version twice. Use the current Unix time as the patch number
+      # instead, which is also unique when a run is re-run.
+      - name: Set package version
+        run: |
+          patch="$(date +%s)"
+          sed -i -E "s/^version = \"([0-9]+)\.([0-9]+)\.[0-9]+\"/version = \"\1.\2.${patch}\"/" wasmer.toml
+          grep '^version' wasmer.toml
+
+      - name: Deploy to Wasmer Edge
+        env:
+          WASMER_TOKEN: ${{ secrets.WASMER_TOKEN }}
+        run: |
+          if [ -z "$WASMER_TOKEN" ]; then
+            echo "::error::Repository secret WASMER_TOKEN is not set"
+            exit 1
+          fi
+          wasmer deploy --non-interactive --publish-package --token "$WASMER_TOKEN"
