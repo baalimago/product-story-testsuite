@@ -149,7 +149,7 @@ function xLabels(svg, vers, majors, x, yy, narrow) {
 // the key under a chart: names when the chart is too narrow to label
 // line ends, and which dash is which model when dashes are in use
 function keys(id, ss, name, val, narrow) {
-  const models = uniq(ss.map(s => s.e.model)), dashed = !S.group && models.length > 1;
+  const models = uniq(ss.map(s => s.e.model)).sort(), dashed = !S.group && models.length > 1;
   const line = (c, d) => `<svg viewBox="0 0 26 8" aria-hidden="true"><line x1="1" x2="25" y1="4" y2="4" stroke="${c}" stroke-width="2.5" stroke-dasharray="${d}"/></svg>`;
   let h = narrow ? [...ss].sort((a, b) => val(b) - val(a)).map(s => `<li><span class="sw s${s.e.sw}"></span><b>${esc(name(s))}</b>${esc(tok(val(s)))}</li>`).join('') : '';
   if (dashed) h += models.map((m, k) => `<li>${line('var(--muted)', ['', '6 4', '2 3', '10 3 2 3'][k % 4])}${esc(modelName(m))}</li>`).join('');
@@ -195,7 +195,9 @@ function drawCost(es) {
   const labW = narrow ? 0 : Math.min(300, Math.max(...ss.map(s => name(s).length)) * 7.2 + 64);
   const m = {l: narrow ? 44 : 56, r: narrow ? 16 : labW + 36, t: 12, b: 28};
   // log only when the rows are too far apart to read on a linear axis
-  const ymax = Math.max(...ss.map(s => s.end)), lg = ymax / Math.min(...ss.map(s => s.end)) > 5;
+  // log by default only when the rows are far apart; the switch overrides
+  const ymax = Math.max(...ss.map(s => s.end)), lg = S.scale ? S.scale === 'log' : ymax / Math.min(...ss.map(s => s.end)) > 5;
+  document.querySelectorAll('#cost-scale button').forEach(b => b.setAttribute('aria-selected', String((b.dataset.scale === 'log') === lg)));
   const lin = niceTop(ymax), ytop = lg ? niceMax(ymax) : lin.top;
   const ylo = lg ? Math.pow(10, Math.floor(Math.log10(Math.min(...ss.flatMap(s => s.ys).filter(v => v > 0))))) : 0;
   const xtop = Math.max(1, vers.length - 1);
@@ -214,7 +216,7 @@ function drawCost(es) {
   const majors = new Set(t.majors);
   vers.forEach((v, i) => { if (majors.has(i) && i > 0) el('line', {x1: x(i), x2: x(i), y1: m.t, y2: H - m.b, stroke: 'var(--rule)', 'stroke-dasharray': '3 3'}, svg); });
   xLabels(svg, vers, majors, x, H - m.b + 18, narrow);
-  const models = uniq(ss.map(s => s.e.model));
+  const models = uniq(ss.map(s => s.e.model)).sort();
   // the cheapest is drawn last, so it sits on top
   ss.sort((a, b) => b.end - a.end).forEach(s => {
     const g = el('g', {class: 'ser'}, svg);
@@ -290,7 +292,7 @@ function drawLines(es) {
   if (!ss.length && es.some(e => e.done.length)) { box.innerHTML = '<p class="empty">Not recorded for these runs: they were added without their workspace.</p>'; return; }
   if (!ss.length) { box.innerHTML = '<p class="empty">No complete runs match these filters.</p>'; return; }
   const narrow = W < 560;
-  const models = uniq(ss.map(s => s.e.model));
+  const models = uniq(ss.map(s => s.e.model)).sort();
   const m = {l: narrow ? 44 : 56, r: narrow ? 84 : 140, t: 12, b: 28};
   const nt = niceTop(Math.max(0, ...ss.flatMap(s => s.vals).filter(v => v !== null))), top = nt.top;
   const x = i => m.l + i * (W - m.l - m.r) / Math.max(1, vers.length - 1);
@@ -386,17 +388,20 @@ function syncTabs(es) {
     const m = b.dataset.metric;
     b.hidden = m !== 'cum' && !live.some(e => series(e, m).some(v => v !== null));
   });
+  // narrow screens get the same choice as a menu
+  fill($('f-metric'), [...document.querySelectorAll('.tabs [data-metric]')].filter(b => !b.hidden).map(b => [b.dataset.metric, b.textContent]), S.metric);
   const cur = document.querySelector(`.tabs [data-metric="${S.metric}"]`);
   if (!cur || cur.hidden) {
     S.metric = 'cum';
-    document.querySelectorAll('.tabs [data-metric]').forEach(o => o.setAttribute('aria-selected', o.dataset.metric === 'cum' ? 'true' : 'false'));
+    $('f-metric').value = 'cum';
   }
+  document.querySelectorAll('.tabs [data-metric]').forEach(o => o.setAttribute('aria-selected', o.dataset.metric === S.metric ? 'true' : 'false'));
 }
 // one chart, many measures: the running token cost has its own view
 function showTab() {
   syncTabs(entriesOf(view()));
   const cum = S.metric === 'cum';
-  $('cost-view').hidden = !cum; $('lines-view').hidden = cum;
+  $('cost-view').hidden = !cum; $('cost-scale').hidden = !cum; $('lines-view').hidden = cum;
   const es = entriesOf(view());
   if (cum) drawCost(es);
   else {
@@ -412,6 +417,7 @@ function render() {
   showTab(); drawRuns(es); drawWork(es, V);
 }
 syncFilters();
+$('f-metric').addEventListener('change', ev => { S.metric = ev.target.value; showTab(); });
 [['f-run', 'run'], ['f-track', 'track'], ['f-model', 'model'], ['f-hv', 'hv'], ['f-lang', 'lang'], ['f-group', 'group']].forEach(([id, k]) => {
   $(id).addEventListener('change', ev => { S[k] = ev.target.value; syncFilters(); render(); });
 });
@@ -419,6 +425,7 @@ document.querySelectorAll('.seg').forEach(seg => seg.addEventListener('click', e
   const b = ev.target.closest('button');
   if (!b) return;
   seg.querySelectorAll('button').forEach(o => o.setAttribute('aria-selected', o === b ? 'true' : 'false'));
+  if (b.dataset.scale) { S.scale = b.dataset.scale; drawCost(entriesOf(view())); return; }
   S.metric = b.dataset.metric;
   showTab();
 }));

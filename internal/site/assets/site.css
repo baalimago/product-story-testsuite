@@ -258,8 +258,12 @@ h2.tk-sec{font-family:var(--tf)!important}
 .keys svg{width:26px;height:8px;flex:none}
 .lead>h2{margin-bottom:10px}
 [hidden]{display:none!important}
-.seg.tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;margin-bottom:10px}
+.seg.tabs{flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;margin-bottom:10px}
+.seg.tabs::-webkit-scrollbar{display:none}
+.seg.tabs button{margin-bottom:0}
 .seg.tabs button{flex:none;white-space:nowrap}
 .board .v{font-size:12px;text-align:center;align-self:center;color:var(--muted);font-variant-numeric:tabular-nums}
 .pick{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--muted)}
 .pick select{font:inherit;font-size:15px;font-weight:500;color:var(--ink);background:var(--bg);border:1px solid var(--rule);border-radius:5px;padding:7px 10px;min-height:40px;max-width:min(86vw,420px)}
+.mpick{display:none;margin-bottom:10px}
+@media(max-width:760px){.seg.tabs{display:none}.mpick{display:flex}}

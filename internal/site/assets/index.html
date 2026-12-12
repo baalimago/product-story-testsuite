@@ -68,7 +68,14 @@
     </form>
 
     <div class="panel lead">
-      <h2><span class="tk-gk">KNL-201</span><span id="cost-title">Cost in tokens</span></h2>
+      <div class="panel-head">
+        <h2><span class="tk-gk">KNL-201</span><span id="cost-title">Cost in tokens</span></h2>
+        <div class="seg" role="tablist" aria-label="Scale" id="cost-scale">
+          <button type="button" role="tab" data-scale="log">Log</button>
+          <button type="button" role="tab" data-scale="lin">Linear</button>
+        </div>
+      </div>
+      <label class="pick mpick">Measure<select id="f-metric"></select></label>
       <div class="seg tabs" role="tablist" aria-label="Measure">
         <button type="button" role="tab" data-metric="cum" aria-selected="true">Tokens</button>
         <button type="button" role="tab" data-metric="c">Spend</button>
