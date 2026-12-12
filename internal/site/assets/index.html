@@ -116,7 +116,7 @@
     </div>
 
 {{if .Untested}}
-    <p class="callout">Kennel Bench can drive {{len .Untested}} more harnesses ({{list .Untested}}). So why aren't they up there? Three runs per language costs about ${{tens .RoundCost}} a harness, so about ${{tens (times .RoundCost (len .Untested))}} for all of them. {{if .Combos}}And every frontier model on every harness that can reach it? {{len .Combos}} combinations, about ${{tens .CombosCost}}. {{end}}Hmm..! Turns out I'm not rich enough for that. Got test runs, or tokens to spare? Email me at <a href="mailto:l.kinde94@outlook.com">l.kinde94@outlook.com</a>.</p>
+    <p class="callout">Kennel Bench supports {{len .Untested}} more harnesses ({{list .Untested}}). I'm too poor to test all permutations{{if .Combos}} (about ${{tens .CombosCost}} in tokens){{end}}, so please send money to run them, or run the benchmarks yourself and send me the results: <a href="mailto:l.kinde94@outlook.com">l.kinde94@outlook.com</a>.</p>
 {{if .Combos}}
     <details class="combos">
       <summary>The {{len .Combos}} combinations and what each would cost</summary>
