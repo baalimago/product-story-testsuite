@@ -18,21 +18,50 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Pinned so the cached CLI below stays valid; bump to upgrade.
+  WASMER_VERSION: v7.6.0
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          # Tags, so 'git describe' gives the benchmark version the page shows.
+          fetch-depth: 0
 
-      - uses: actions/setup-go@v5
+      # Caches the module download and build cache (GOMODCACHE, GOCACHE),
+      # keyed on go.sum.
+      - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
+          cache: true
 
       - name: Build the page
         run: make site
 
-      - uses: wasmerio/setup-wasmer@v3.1
+      # The Wasmer CLI, cached by version instead of reinstalled each run.
+      - name: Cache Wasmer CLI
+        id: wasmer-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.wasmer
+          key: wasmer-${{ env.WASMER_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install Wasmer CLI
+        if: steps.wasmer-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.wasmer
+          curl -fsSL "https://github.com/wasmerio/wasmer/releases/download/${WASMER_VERSION}/wasmer-linux-amd64.tar.gz" \
+            | tar -xz -C ~/.wasmer
+
+      - name: Put Wasmer on PATH
+        run: |
+          echo "$HOME/.wasmer/bin" >> "$GITHUB_PATH"
+          echo "WASMER_DIR=$HOME/.wasmer" >> "$GITHUB_ENV"
+          echo "WASMER_CACHE_DIR=$HOME/.wasmer/cache" >> "$GITHUB_ENV"
 
       # The package version must be new on every publish. CI starts from
       # the committed wasmer.toml each time, so --bump would try the same
