@@ -19,11 +19,11 @@ import (
 // page draws its results with JavaScript that crawlers don't run.
 
 // URL is where the site is served; -url on psts site overrides it.
-const URL = "https://product-story-testsuite.wasmer.app"
+const URL = "https://kennelbench.pet"
 
 const (
 	// Name is the benchmark's name in titles, previews and structured data.
-	Name = "Product Story Testsuite"
+	Name = "Kennel Bench"
 	// Title is the page's <title> and the title of its link previews.
 	Title = Name + ": coding agent cost leaderboard"
 	// Summary is the page's meta description and the text of its previews.
@@ -220,7 +220,7 @@ func markdown(s Site) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n%s\n\n", Name, Summary)
 	fmt.Fprintf(&b, "Last updated %s · benchmark v%s · %d runs · %s\n\n", s.Generated.Format("2 January 2006"), app.Version, len(s.Runs), s.base())
-	b.WriteString("## What is the Product Story Testsuite?\n\n")
+	b.WriteString("## What is Kennel Bench?\n\n")
 	fmt.Fprintf(&b, "%s Hidden tests grade every release. It measures what each language, model and agent harness costs to keep up: tokens, dollars, agent time and compute, and how many releases it gets through.\n\n", lede(s))
 	b.WriteString("## How is a release graded?\n\n")
 	st := s.Setup

@@ -452,7 +452,7 @@ details>summary{cursor:pointer;padding:4px 0}
 table.sim{width:auto}
 {{.HideCSS}}
 </style></head><body><main>
-<h1>Product story test suite: results</h1>
+<h1>Kennel Bench: results</h1>
 <p class="muted">{{.Runs}} run(s) in {{len .Groups}} group(s), generated {{.Generated}}. A group is one language with one harness and model; its numbers are means over its runs, with the spread next to them. Colour is the language. Hover any point for its run and value. Every number is also in the CSV files next to this page.</p>
 <div class="toggles">{{range .Groups}}<label><input type="checkbox" checked data-g="{{.Index}}"><i class="sw" style="background:var(--s{{.Slot}})"></i>{{.Name}} <span class="muted">({{len .Runs}})</span></label>{{end}}</div>
 

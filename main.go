@@ -1,4 +1,4 @@
-// Command psts is the product story test suite: it runs the hidden tests
+// Command psts runs Kennel Bench, the product story test suite: it runs the hidden tests
 // against an implementation of the Kennel API and checks the spec series.
 //
 // Stdout carries results; errors go to stderr.

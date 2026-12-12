@@ -19,7 +19,7 @@ import (
 	"github.com/baalimago/product-story-testsuite/internal/app"
 )
 
-const usage = `psts - the product story test suite
+const usage = `psts - Kennel Bench, the product story test suite
 
 Usage: psts <command> [flags]
 

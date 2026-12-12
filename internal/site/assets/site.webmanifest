@@ -1,6 +1,6 @@
 {
-  "name": "Product Story Testsuite",
-  "short_name": "PSTS",
+  "name": "Kennel Bench",
+  "short_name": "Kennel Bench",
   "description": "What coding agents cost to keep one API alive through a story of changing releases, by language, model and harness.",
   "start_url": "/",
   "display": "standalone",

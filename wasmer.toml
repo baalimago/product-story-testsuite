@@ -3,7 +3,7 @@
 [package]
 name = "baalimago/product-story-testsuite"
 version = "0.1.0"
-description = "Product Story Testsuite: the leaderboard page"
+description = "Kennel Bench: the leaderboard page"
 
 [dependencies]
 "wasmer/static-web-server" = "^1"

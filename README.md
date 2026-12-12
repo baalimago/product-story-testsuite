@@ -1,6 +1,6 @@
-# product-story-testsuite
+# Kennel Bench
 
-A test suite for agentic development, built around a "real" product story: a
+Kennel Bench (CLI: `psts`) is a benchmark for agentic development, built around a "real" product story: a
 kennel (dog daycare) API that evolves through 18 versioned OpenAPI specs.
 
 An agent receives spec `1.0.0` and builds an implementation in a given

@@ -111,7 +111,7 @@ characters) and description (110 to 160) are sized for the opengraph.to
 checker.
 
 Links are absolute, to `-url` (default
-https://product-story-testsuite.wasmer.app). The name and summary are
+https://kennelbench.pet). The name and summary are
 constants at the top of `internal/site/seo.go`.
 
 ## Publishing

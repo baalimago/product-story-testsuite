@@ -65,7 +65,7 @@ Writes to -out:
 	-board         leaderboard archive (default leaderboard; empty: use only the given runs)
 	-specs         spec directory, for the release notes (default specs)
 	-fetch         load site.json instead of inlining it (needs a web server)
-	-url           where the site is served (default https://product-story-testsuite.wasmer.app)`
+	-url           where the site is served (default https://kennelbench.pet)`
 }
 
 func (c *command) Setup(context.Context) error {
