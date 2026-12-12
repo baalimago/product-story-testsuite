@@ -32,6 +32,7 @@ const METRICS = {
   loc: {fmt: v => Math.round(v).toLocaleString('en') + ' lines', axis: tok, note: 'Source lines that are not blank or only a comment, the agent\'s own tests included.'},
   ch: {fmt: v => Math.round(v).toLocaleString('en') + ' lines', axis: tok, note: 'Lines added plus removed since the release before.'},
   sim: {fmt: pct, axis: pct, note: 'How alike the runs of one language are at each release: mean over all pairs. Needs two runs.'},
+  cpu: {fmt: v => num(v) + ' CPU-min', axis: v => num(v), note: 'CPU minutes spent on the release in every container: the agent\'s (the harness and its own builds and tests), the graded build, and the service and database under tests and load.'},
   mem: {fmt: v => num(v) + ' MiB', axis: v => num(v)},
   p99: {fmt: v => num(v) + ' ms', axis: v => num(v)},
 };
@@ -366,6 +367,7 @@ function drawWork(es, V) {
     ['Fix rounds', r => r.fix, num], ['Clean first try', r => r.first, v => num(v) + '/' + V],
     ['Tool calls', code('tools'), int], ['Test runs', code('testruns'), num], ['curl', code('curl'), num], ['Builds', code('builds'), num],
     ['Crashes', r => r.crashes, num],
+    ['CPU min', r => r.cpu.agent + r.cpu.build + r.cpu.svc, num], ['Compute', r => r.cpu.usd, v => '$' + v.toFixed(3)],
   ];
   const codes = [
     ['Code lines', code('lines'), int], ['Lines changed', code('churn'), int], ['Tests written', code('tests'), int],
@@ -385,6 +387,42 @@ function drawWork(es, V) {
   $('code-note').textContent = live.some(e => e.done.some(r => r.code)) ?
     'Clean first try: releases that passed the tests and the speed gate with no fix round. Test runs, curl and builds count the agent\'s own shell commands. Rewrites: releases that kept under 40% of the code before. Regressions: tests that passed at the end of one release and failed on the next one\'s first try.' :
     'These runs were added without their workspace, so the code was not measured.';
+}
+
+// compute: CPU minutes per run, split by container, and what they mean at
+// scale: cores busy with many agents developing at once, and building the
+// code in CI
+const R = D.rates || {cloud: {}, ci: {}};
+function drawCompute(es) {
+  const box = $('cpu'), live = es.filter(e => e.done.length);
+  if (!live.length) { box.innerHTML = '<p class="empty">No complete runs match these filters.</p>'; $('cpu-sub').textContent = ''; $('cpu-note').textContent = ''; return; }
+  const m = (e, f) => mean(e.done.map(f));
+  const A = R.agents || 100, N = (R.ci.builds || 0).toLocaleString('en');
+  const rows = live.map(e => ({e, agent: m(e, r => r.cpu.agent), build: m(e, r => r.cpu.build), svc: m(e, r => r.cpu.svc),
+    usd: m(e, r => r.cpu.usd), ci: m(e, r => r.cpu.ci), pb: m(e, r => r.cpu.pb), cores: m(e, r => r.cpu.cores), wait: m(e, r => r.bm), tokens: e.cost}));
+  rows.forEach(x => { x.total = x.agent + x.build + x.svc; x.fleet = x.cores * A; x.hour = x.fleet * R.cloud.vcpu_hour; });
+  rows.sort((a, b) => b.fleet - a.fleet);
+  const max = Math.max(...rows.map(x => x.total)) || 1;
+  const top = rows[0], low = rows[rows.length - 1];
+  const share = x => x.tokens ? 100 * x.usd / x.tokens : null;
+  const shares = rows.map(share).filter(v => v !== null);
+  const lo = Math.min(...shares), hi = Math.max(...shares);
+  $('cpu-title').textContent = rows.length > 1 && low.fleet > 0 ?
+    `${A} ${shortLabel(top.e, es)} agents keep ${Math.round(top.fleet)} cores busy; ${shortLabel(low.e, es)} needs ${Math.round(low.fleet)}` :
+    `${A} agents keep ${Math.round(top.fleet)} cores busy`;
+  $('cpu-sub').textContent = `What developing costs in machines. A run's CPU, mostly compiling, spread over its wall time, times ${A} agents working at once. ` +
+    `In dollars it is ${!shares.length ? '–' : lo.toFixed(2) === hi.toFixed(2) ? hi.toFixed(2) + '%' : lo.toFixed(2) + '–' + hi.toFixed(2) + '%'} of the token spend; the cost is cores, and time waiting on the compiler.`;
+  const usd = v => v < 0.01 ? '<$0.01' : '$' + v.toFixed(2);
+  box.innerHTML = rows.map(x => `<div class="rk" role="listitem">
+      <span class="n"></span>
+      <span class="who"><span class="sw s${x.e.sw}"></span>${esc(title(x.e))}<small>${esc(detail(x.e))}</small></span>
+      <span class="val"><b>${Math.round(x.fleet)} cores</b> for ${A} agents (${usd(x.hour)}/h) · ${num(x.wait)} min waiting on builds · ${num(x.total)} CPU-min a run · ${N} CI builds ${usd(x.ci)}</span>
+      <span class="track2 plain" title="${esc(`CPU-minutes per run: builds ${num(x.build)}, agent ${num(x.agent)}, service ${num(x.svc)}; ${usd(x.usd)} at cloud price (${share(x) !== null ? share(x).toFixed(2) + '% of tokens' : '–'}); a graded build is ${num(x.pb)} CPU-seconds`)}">${[['build', x.build], ['agent', x.agent], ['svc', x.svc]].map(([k, v]) => `<span class="fill part ${k} s${x.e.sw}" style="width:${100 * v / max}%"></span>`).join('')}</span>
+    </div>`).join('');
+  $('cpu-note').innerHTML = `Bars: CPU minutes per run, measured from each container's cgroup. Cores: the agent's container and the graded builds, CPU time over the run's wall time. Waiting: wall time of the graded builds, every round. ` +
+    `Priced at ${esc(R.cloud.name)}, $${R.cloud.vcpu_hour} per vCPU-hour and $${R.cloud.gb_hour} per GB-hour (<a href="${esc(R.cloud.source)}">source</a>, ${esc(R.as_of)}). ` +
+    `CI builds: the mean graded build's CPU time on a ${esc(R.ci.name)} at $${R.ci.per_minute} a minute (<a href="${esc(R.ci.source)}">source</a>), all ${R.ci.cores} cores busy, so the least it would cost. ` +
+    `Graded builds keep the dependency and compile caches between releases, like CI with a cache. The agent's container counts the harness too, so its own builds can't be told apart from it.`;
 }
 
 // how alike
@@ -418,7 +456,7 @@ function render() {
   const rs = view(), es = entriesOf(rs);
   const t = tracks.find(t => t.key === S.track), V = t ? t.versions.length : 0;
   $('f-count').textContent = `${rs.length} run${rs.length === 1 ? '' : 's'}`;
-  drawCost(es); drawLines(es); drawRuns(es); drawWork(es, V); drawSims(es); drawTable(es, V);
+  drawCost(es); drawLines(es); drawRuns(es); drawCompute(es); drawWork(es, V); drawSims(es); drawTable(es, V);
 }
 syncFilters();
 [['f-track', 'track'], ['f-model', 'model'], ['f-hv', 'hv'], ['f-lang', 'lang'], ['f-group', 'group']].forEach(([id, k]) => {

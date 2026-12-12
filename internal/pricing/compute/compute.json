@@ -1,0 +1,18 @@
+{
+  "as_of": "2026-12-12",
+  "note": "USD. Cloud prices the CPU and memory the containers used; CI prices a graded build as runner minutes.",
+  "cloud": {
+    "name": "AWS Fargate, Linux x86, US East (N. Virginia)",
+    "source": "https://aws.amazon.com/fargate/pricing/",
+    "vcpu_hour": 0.0404784,
+    "gb_hour": 0.004446
+  },
+  "ci": {
+    "name": "GitHub Actions, standard Linux 2-core runner",
+    "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing",
+    "per_minute": 0.006,
+    "cores": 2,
+    "builds": 1000
+  },
+  "agents": 100
+}

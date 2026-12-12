@@ -15,6 +15,7 @@ import (
 	"github.com/baalimago/product-story-testsuite/internal/analysis"
 	"github.com/baalimago/product-story-testsuite/internal/harness"
 	"github.com/baalimago/product-story-testsuite/internal/pricing"
+	"github.com/baalimago/product-story-testsuite/internal/pricing/compute"
 
 	"github.com/baalimago/product-story-testsuite/internal/report"
 	"github.com/baalimago/product-story-testsuite/internal/results"
@@ -48,6 +49,8 @@ type Site struct {
 	// Sims is how alike the runs of one entry are, by track and entry
 	// (Track, then "|", then language|model|harness|harness version).
 	Sims map[string]Sim
+	// Rates are the prices compute is shown at.
+	Rates compute.Rates
 }
 
 // Sim is the code similarity between the runs of one entry: per version of
@@ -124,8 +127,30 @@ type Run struct {
 	BuildMinutes   float64   `json:"bm"`
 	Crashes        int       `json:"crashes"`
 	Code           *Code     `json:"code,omitempty"`
+	Compute        Compute   `json:"cpu"`
 	Cells          []Cell    `json:"cells"`
 	mix            [4]int64  // tokens: input, output, cache write, cache read
+}
+
+// Compute is the machine time a run used, from its containers' cgroups:
+// CPU minutes of the agent's container (the harness and every build and
+// test the agent ran itself), of the graded builds, and of the service and
+// its database under the hidden tests and the load test.
+type Compute struct {
+	Agent   float64 `json:"agent"`
+	Build   float64 `json:"build"`
+	Service float64 `json:"svc"`
+	// USD is all of it, CPU and memory, at the cloud rate.
+	USD float64 `json:"usd"`
+	// Builds is how many graded builds ran, PerBuild their mean CPU
+	// seconds, and CI what Rates.CI.Builds such builds cost on the CI
+	// runner.
+	Builds   int     `json:"builds"`
+	PerBuild float64 `json:"pb"`
+	CI       float64 `json:"ci"`
+	// Cores is how many CPU cores developing kept busy on average: the
+	// agent's container and the graded builds, over the run's wall time.
+	Cores float64 `json:"cores"`
 }
 
 // Combo is a harness with a model nobody has run it with yet.
@@ -162,7 +187,8 @@ type Cell struct {
 	Cost    float64  `json:"c"`
 	Tokens  int64    `json:"t"`
 	Minutes float64  `json:"m"`
-	Build   float64  `json:"b"` // seconds building, all rounds
+	Build   float64  `json:"b"`   // seconds building, all rounds
+	CPU     float64  `json:"cpu"` // CPU minutes, every container, all rounds
 	MemMiB  float64  `json:"mem"`
 	P99     *float64 `json:"p99"`
 	// From the workspace, when the run kept its analysis: code lines at
@@ -176,7 +202,7 @@ var langOrder = []string{"typescript", "rust", "go", "java"}
 
 // Build works out the page from loaded runs and the story's releases.
 func Build(d report.Data, releases []Release, now time.Time) Site {
-	s := Site{Generated: now.UTC(), Repo: Repo, URL: URL, Releases: releases}
+	s := Site{Generated: now.UTC(), Repo: Repo, URL: URL, Releases: releases, Rates: compute.Current}
 	steps := map[string][]results.Step{}
 	for _, st := range d.Steps {
 		steps[st.Run] = append(steps[st.Run], st)
@@ -403,6 +429,14 @@ func buildRun(r results.Run, steps []results.Step, t *Track, a analysis.Run) Run
 		Crashes: r.ServiceCrashes, Code: codeOf(a),
 		mix: [4]int64{r.TokensInput, r.TokensOutput, r.TokensCacheWrite, r.TokensCacheRead},
 	}
+	out.Compute = computeOf(steps, compute.Current)
+	if r.Seconds > 0 {
+		out.Compute.Cores = round((out.Compute.Agent+out.Compute.Build)*60/r.Seconds, 3)
+	}
+	cpu := map[string]float64{}
+	for _, st := range steps {
+		cpu[st.Version] += st.CPUSeconds + st.DBCPUSeconds
+	}
 	build := 0.0
 	by := map[string]results.Version{}
 	for _, v := range r.Versions {
@@ -418,7 +452,7 @@ func buildRun(r results.Run, steps []results.Step, t *Track, a analysis.Run) Run
 		c := Cell{
 			Fix: v.FixRounds, Cost: round(v.HarnessCostUSD, 3), Tokens: v.TokensTotal,
 			Minutes: round(v.AgentSeconds/60, 1), Build: round(v.BuildSeconds, 1),
-			MemMiB: round(float64(v.ServicePeakMem)/(1<<20), 1),
+			MemMiB: round(float64(v.ServicePeakMem)/(1<<20), 1), CPU: round(cpu[ver]/60, 2),
 		}
 		build += v.BuildSeconds
 		out.Fix += v.FixRounds
@@ -457,6 +491,33 @@ func buildRun(r results.Run, steps []results.Step, t *Track, a analysis.Run) Run
 	}
 	out.BuildMinutes = round(build/60, 1)
 	return out
+}
+
+// computeOf sums a run's steps into the machine time it used.
+func computeOf(steps []results.Step, r compute.Rates) Compute {
+	var c Compute
+	var cpu, mem, buildCPU float64
+	for _, st := range steps {
+		cpu += st.CPUSeconds + st.DBCPUSeconds
+		mem += st.MemGiBSeconds
+		switch st.Phase {
+		case results.PhaseAgent:
+			c.Agent += st.CPUSeconds
+		case results.PhaseBuild:
+			c.Build += st.CPUSeconds
+			buildCPU += st.CPUSeconds
+			c.Builds++
+		default:
+			c.Service += st.CPUSeconds + st.DBCPUSeconds
+		}
+	}
+	c.Agent, c.Build, c.Service = round(c.Agent/60, 1), round(c.Build/60, 1), round(c.Service/60, 1)
+	c.USD = round(r.Cost(cpu, mem), 4)
+	if c.Builds > 0 {
+		c.PerBuild = round(buildCPU/float64(c.Builds), 1)
+		c.CI = round(r.CIBuild(buildCPU/float64(c.Builds))*float64(r.CI.Builds), 2)
+	}
+	return c
 }
 
 // codeOf sums up a run's analysis; nil when there is none.

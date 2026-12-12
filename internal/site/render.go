@@ -51,7 +51,7 @@ func Write(dir string, s Site) error {
 		return err
 	}
 	data, err := json.Marshal(map[string]any{
-		"generated": s.Generated, "tracks": s.Tracks, "langs": s.Langs, "runs": s.Runs, "releases": s.Releases, "sims": s.Sims,
+		"generated": s.Generated, "tracks": s.Tracks, "langs": s.Langs, "runs": s.Runs, "releases": s.Releases, "sims": s.Sims, "rates": s.Rates,
 	})
 	if err != nil {
 		return err

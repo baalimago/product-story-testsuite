@@ -255,3 +255,11 @@ h2.tk-sec{font-family:var(--tf)!important}
 .combos{margin-top:12px;max-width:90ch}
 .combos summary{cursor:pointer;font-weight:600;font-size:14px}
 .combos .data{margin-top:6px}
+
+/* KNL-207 compute: one bar per entry, split by where the CPU went */
+.cpu .track2{display:flex;overflow:hidden}
+.cpu .track2 .part{position:static;height:100%;border-radius:0}
+.cpu .part.build,.seg-k.build{opacity:1}
+.cpu .part.agent,.seg-k.agent{opacity:.55}
+.cpu .part.svc,.seg-k.svc{opacity:.25}
+.seg-k{display:inline-block;width:22px;height:12px;border-radius:3px;background:var(--ink)}
