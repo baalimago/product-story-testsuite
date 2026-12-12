@@ -32,6 +32,7 @@ const METRICS = {
   b: {fmt: v => num(v) + ' s', axis: v => num(v) + ' s', phase: 'build', note: 'Seconds the graded build took after the agent finished, fix rounds included: the wait before the tests can run.'},
   cb: {fmt: v => num(v) + ' s', axis: v => num(v) + ' s', phase: 'build', note: 'Processor seconds that graded build used. Above its build time when the compiler works on several cores.'},
   cs: {fmt: v => num(v) + ' min', axis: v => num(v) + ' min', phase: 'test', note: 'Test phase, CPU time: processor minutes the service and its database used under the hidden tests and the load test.'},
+  cl: {fmt: v => num(v) + ' s', axis: v => num(v) + ' s', note: 'Processor seconds the service and its database used during the load test, which sends the same requests at the same rate in every run. Lower is a leaner service.'},
   loc: {fmt: v => Math.round(v).toLocaleString('en') + ' lines', axis: tok, note: 'Source lines that are not blank or only a comment, the agent\'s own tests included.'},
   ch: {fmt: v => Math.round(v).toLocaleString('en') + ' lines', axis: tok, note: 'Lines added plus removed since the release before.'},
   mem: {fmt: v => num(v) + ' MiB', axis: v => num(v)},
@@ -377,7 +378,7 @@ function drawWork(es, V) {
 
 
 // A process that ran used some CPU and memory: zero means not measured.
-const ZERO_IS_MISSING = new Set(['mem', 'ca', 'cb', 'cs']);
+const ZERO_IS_MISSING = new Set(['mem', 'ca', 'cb', 'cs', 'cl']);
 // Tabs with nothing to draw for the runs in view are hidden.
 function syncTabs(es) {
   const live = es.filter(e => e.done.length);

@@ -194,11 +194,14 @@ type Cell struct {
 	CPU     float64 `json:"cpu"` // CPU minutes, every container, all rounds
 	// CPU minutes by phase: the agent's container, the graded build, and
 	// the service and database under tests and load.
-	CPUAgent float64  `json:"ca"`
-	CPUBuild float64  `json:"cb"`
-	CPUTest  float64  `json:"cs"`
-	MemMiB   float64  `json:"mem"`
-	P99      *float64 `json:"p99"`
+	CPUAgent float64 `json:"ca"`
+	CPUBuild float64 `json:"cb"`
+	CPUTest  float64 `json:"cs"`
+	// CPU seconds the service and its database used under the load test
+	// alone: the same requests at the same rate in every run.
+	CPULoad float64  `json:"cl"`
+	MemMiB  float64  `json:"mem"`
+	P99     *float64 `json:"p99"`
 	// From the workspace, when the run kept its analysis: code lines at
 	// this version, and lines added plus removed since the one before.
 	Lines *int `json:"loc,omitempty"`
@@ -442,12 +445,12 @@ func buildRun(r results.Run, steps []results.Step, t *Track, a analysis.Run) Run
 		out.Compute.Cores = round((out.Compute.Agent+out.Compute.Build)*60/r.Seconds, 3)
 	}
 	cpu := map[string]float64{}
-	phase := map[string]*[3]float64{}
+	phase := map[string]*[4]float64{}
 	for _, st := range steps {
 		cpu[st.Version] += st.CPUSeconds + st.DBCPUSeconds
 		p := phase[st.Version]
 		if p == nil {
-			p = &[3]float64{}
+			p = &[4]float64{}
 			phase[st.Version] = p
 		}
 		switch st.Phase {
@@ -457,6 +460,9 @@ func buildRun(r results.Run, steps []results.Step, t *Track, a analysis.Run) Run
 			p[1] += st.CPUSeconds
 		default:
 			p[2] += st.CPUSeconds + st.DBCPUSeconds
+			if st.Phase == results.PhaseBench {
+				p[3] += st.CPUSeconds + st.DBCPUSeconds
+			}
 		}
 	}
 	build := 0.0
@@ -477,7 +483,7 @@ func buildRun(r results.Run, steps []results.Step, t *Track, a analysis.Run) Run
 			MemMiB: round(float64(v.ServicePeakMem)/(1<<20), 1), CPU: round(cpu[ver]/60, 2),
 		}
 		if p := phase[ver]; p != nil {
-			c.CPUAgent, c.CPUBuild, c.CPUTest = round(p[0]/60, 2), round(p[1]/60, 2), round(p[2]/60, 2)
+			c.CPUAgent, c.CPUBuild, c.CPUTest, c.CPULoad = round(p[0]/60, 2), round(p[1]/60, 2), round(p[2]/60, 2), round(p[3], 1)
 		}
 		build += v.BuildSeconds
 		out.Fix += v.FixRounds
