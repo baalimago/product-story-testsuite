@@ -142,7 +142,7 @@ table.data{width:100%;border-collapse:collapse;font-size:14px;margin-top:12px}
 .data .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 
 .foot{font-size:14px;color:var(--muted);padding-bottom:calc(32px + env(safe-area-inset-bottom,0px))}
-@media(max-width:600px){.board{grid-template-columns:70px repeat(var(--n),minmax(46px,1fr));min-width:0}.stations{grid-template-columns:repeat(2,minmax(0,1fr))}.stations li::after{display:none}.stations .next{grid-column:span 2}.filters{position:static}.filters label{flex:1 1 40%}.filters select{width:100%}.filters output{width:100%;margin:0;padding:0}}
+@media(max-width:600px){.board{grid-template-columns:70px repeat(var(--n),minmax(46px,1fr));min-width:0}.filters{position:static}.filters label{flex:1 1 40%}.filters select{width:100%}.filters output{width:100%;margin:0;padding:0}}
 .track .pop em{display:block;font-style:normal;color:var(--muted);margin-top:4px}
 .track .pv{display:block;font-family:"JetBrains Mono",monospace;font-weight:500;font-size:15px}
 .track .pv small{font-family:Inter,sans-serif;font-weight:400;color:var(--muted);margin-left:6px}
@@ -270,3 +270,21 @@ h2.tk-sec{font-family:var(--tf)!important}
 .data button.sort{font:inherit;color:inherit;background:none;border:0;padding:4px 0;cursor:pointer;white-space:nowrap}
 .data button.sort:hover{color:var(--ink);text-decoration:underline}
 .data th[aria-sort] button.sort{color:var(--ink)}
+/* phones and narrow panes: the workflow and the releases run top down */
+@media(max-width:899px){
+.stations{gap:12px}
+.stations li{display:flex;align-items:center;gap:10px;flex-wrap:wrap;transform:none!important}
+.stations li span{margin:0}
+.stations li:not(:last-child)::after{left:28px;bottom:-12px;height:12px;width:2px}
+.loop{margin-top:12px}}
+@media(max-width:819px){
+.track-fig .scroll{overflow:visible}
+.track{display:flex;flex-direction:column;min-width:0;padding:4px 0}
+.track::before{left:13.5px;right:auto;top:16px;bottom:16px;width:3px;height:auto}
+.track li{flex-direction:row;align-items:center;gap:10px;padding:5px 0;min-height:32px}
+.track .dot{flex:none;margin:0 9px!important}
+.track .major .dot{margin:0 4px!important}
+.track .patch .dot{margin:0 10.5px!important}
+.track .v{min-width:46px}
+.track .ld{position:static;order:3}
+.track .qp{order:4;text-align:left!important;max-width:none;width:auto;margin:0;align-self:auto!important}}
