@@ -21,6 +21,7 @@ type command struct {
 	specs   string
 	board   string
 	url     string
+	fetch   bool
 	dirs    []string
 }
 
@@ -32,6 +33,7 @@ func Command() *command {
 	fs.StringVar(&c.specs, "specs", "specs", "the spec versions, for the story's changelog lines")
 	fs.StringVar(&c.board, "board", "leaderboard", "the leaderboard archive runs are added to and the page is built from; empty to build from the given runs only")
 	fs.StringVar(&c.url, "url", site.URL, "where the site is served, for canonical links, link previews, the sitemap and llms.txt")
+	fs.BoolVar(&c.fetch, "fetch", false, "have the page load site.json instead of inlining it: a smaller page that needs a web server (the deploy uses it)")
 	c.flagset = fs
 	return c
 }
@@ -43,7 +45,7 @@ func (c *command) Describe() string {
 }
 
 func (c *command) Help() string {
-	return `site [-out dir] [-board dir] [-specs dir] [-url url] [<results-dir>...]
+	return `site [-out dir] [-board dir] [-specs dir] [-url url] [-fetch] [<results-dir>...]
 Adds the given runs to the leaderboard archive (-board, default
 leaderboard/: run.json and steps.jsonl of each run, small enough to
 commit) and builds the website from every run in it. Run it after each
@@ -62,6 +64,7 @@ Writes to -out:
 	-out           output directory (default site)
 	-board         leaderboard archive (default leaderboard; empty: use only the given runs)
 	-specs         spec directory, for the release notes (default specs)
+	-fetch         load site.json instead of inlining it (needs a web server)
 	-url           where the site is served (default https://product-story-testsuite.wasmer.app)`
 }
 
@@ -109,6 +112,7 @@ func (c *command) Run(context.Context) error {
 	}
 	s := site.Build(d, story, time.Now())
 	s.URL = c.url
+	s.Fetch = c.fetch
 	if err := site.Write(c.out, s); err != nil {
 		return err
 	}

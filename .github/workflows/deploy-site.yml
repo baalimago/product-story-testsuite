@@ -39,8 +39,9 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # -fetch: the page loads site.json, so it stays small for crawlers.
       - name: Build the page
-        run: make site
+        run: make site SITEFLAGS=-fetch
 
       # The Wasmer CLI, cached by version instead of reinstalled each run.
       - name: Cache Wasmer CLI

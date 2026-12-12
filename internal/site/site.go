@@ -28,12 +28,15 @@ const Repo = "https://github.com/baalimago/product-story-testsuite"
 type Site struct {
 	Generated time.Time
 	Repo      string
-	URL       string    // where the site is served, for canonical links and previews
-	Releases  []Release // the story as it is in specs/ now
-	Setup     Setup     // the newest run's conditions, for the method picture
-	Tracks    []Track   // newest first
-	Langs     []Lang
-	Runs      []Run
+	URL       string // where the site is served, for canonical links and previews
+	// Fetch has the page load site.json instead of carrying its data:
+	// smaller, but it no longer works opened from disk.
+	Fetch    bool
+	Releases []Release // the story as it is in specs/ now
+	Setup    Setup     // the newest run's conditions, for the method picture
+	Tracks   []Track   // newest first
+	Langs    []Lang
+	Runs     []Run
 	// Untested are the harnesses psts can drive that no run in the archive
 	// used, and RoundCost what three runs in every language cost on the
 	// newest track (the mean run of each language, times three, summed):

@@ -1,0 +1,14 @@
+{
+  "name": "Product Story Testsuite",
+  "short_name": "PSTS",
+  "description": "What coding agents cost to keep one API alive through a story of changing releases, by language, model and harness.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#7a5af8",
+  "icons": [
+    {"src": "icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "favicon.svg", "sizes": "any", "type": "image/svg+xml"}
+  ]
+}

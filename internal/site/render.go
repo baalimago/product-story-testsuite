@@ -23,6 +23,7 @@ type pageData struct {
 	CSS   template.CSS
 	JS    template.JS
 	Data  template.HTML
+	Run   template.JS // starts the script with the data
 	LD    template.JS // structured data (schema.org JSON-LD)
 	Base  string      // the site's URL, ending in /
 	Title string
@@ -68,7 +69,13 @@ func Write(dir string, s Site) error {
 	pd := pageData{
 		Site: s, CSS: template.CSS(css), JS: template.JS(js),
 		Data: template.HTML(`<script type="application/json" id="psts-data">` + string(data) + `</script>`),
+		Run:  template.JS(`psts(JSON.parse(document.getElementById('psts-data').textContent))`),
 		LD:   jsonLD(s), Base: s.base(), Title: Title, Desc: Summary,
+	}
+	if s.Fetch {
+		// The page stays small for crawlers and phones; it needs a server.
+		pd.Data = ""
+		pd.Run = template.JS(`fetch('site.json').then(r => r.json()).then(psts)`)
 	}
 	if err := t.ExecuteTemplate(&b, "layout", pd); err != nil {
 		return err

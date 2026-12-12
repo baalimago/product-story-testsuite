@@ -25,9 +25,9 @@ const (
 	// Name is the benchmark's name in titles, previews and structured data.
 	Name = "Product Story Testsuite"
 	// Title is the page's <title> and the title of its link previews.
-	Title = Name + ": what coding agents cost, by language, model and harness"
+	Title = Name + ": coding agent cost leaderboard"
 	// Summary is the page's meta description and the text of its previews.
-	Summary = "A leaderboard of what it costs coding agents to keep one API alive through a story of changing releases, by model, harness version and language. Hidden tests grade every release."
+	Summary = "What coding agents cost to keep one API alive through a story of changing releases, by language, model and harness. Hidden tests grade every release."
 )
 
 // Entry is one line of the leaderboard: a language, model, harness and
@@ -134,7 +134,7 @@ func tokens(v float64) string {
 
 // writeSEO writes everything beside index.html that isn't the page itself.
 func writeSEO(dir string, s Site) error {
-	for _, a := range []string{"og.png", "favicon.svg"} {
+	for _, a := range []string{"og.png", "favicon.svg", "favicon.ico", "favicon-32.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "site.webmanifest"} {
 		b, err := assets.ReadFile("assets/" + a)
 		if err != nil {
 			return err

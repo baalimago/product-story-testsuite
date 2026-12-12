@@ -1,5 +1,5 @@
-{
-const D = JSON.parse(document.getElementById('psts-data').textContent);
+// psts draws the page from its data D (site.json), inlined or fetched.
+function psts(D) {
 const NS = 'http://www.w3.org/2000/svg';
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));

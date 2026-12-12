@@ -26,8 +26,9 @@ build:
 	$(GO) build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN) .
 
 # site — the leaderboard page in site/, from the archive in leaderboard/.
+# SITEFLAGS: extra flags, e.g. -fetch for the deployed page.
 site: build
-	$(BIN) site
+	$(BIN) site $(SITEFLAGS)
 
 # deploy — build psts and the page, then publish the page to Wasmer Edge
 # (wasmer.toml, app.yaml). Needs 'wasmer login'.

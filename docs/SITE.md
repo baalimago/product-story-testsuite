@@ -101,6 +101,14 @@ mostly don't run, so `psts site` also writes what they read:
 - `llms.txt` (llmstxt.org): what the benchmark is, then links to the
   Markdown, the data and the method docs.
 - `robots.txt` (every crawler welcome, AI ones included) and `sitemap.xml`.
+- Icons: `favicon.ico`, `favicon-32.png`, `favicon.svg`, `apple-touch-icon.png`,
+  and `site.webmanifest` with 192 and 512 px icons.
+
+The deploy builds with `-fetch` (`make site SITEFLAGS=-fetch`): the page
+loads `site.json` instead of inlining it, which halves the HTML. Without
+it the page carries its data and works opened from disk. Title (≤ 60
+characters) and description (110 to 160) are sized for the opengraph.to
+checker.
 
 Links are absolute, to `-url` (default
 https://product-story-testsuite.wasmer.app). The name and summary are

@@ -8,7 +8,11 @@
 <meta name="description" content="{{.Desc}}">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
 <link rel="canonical" href="{{.Base}}">
+<link rel="icon" href="favicon.ico" sizes="32x32">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="site.webmanifest">
 <link rel="alternate" type="text/markdown" href="index.md" title="This page in Markdown">
 <link rel="sitemap" type="application/xml" href="sitemap.xml">
 <meta name="theme-color" content="#7a5af8">
@@ -18,6 +22,7 @@
 <meta property="og:description" content="{{.Desc}}">
 <meta property="og:url" content="{{.Base}}">
 <meta property="og:image" content="{{.Base}}og.png">
+<meta property="og:image:secure_url" content="{{.Base}}og.png">
 <meta property="og:image:type" content="image/png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -42,7 +47,8 @@
   <p class="wrap">Built {{date .Site}} from {{len .Runs}} runs. <a href="site.json">site.json</a> · <a href="data/runs.csv">runs.csv</a> · <a href="data/versions.csv">versions.csv</a> · <a href="{{.Repo}}">source</a></p>
 </footer>
 {{.Data}}
-<script>{{.JS}}</script>
+<script>{{.JS}}
+{{.Run}}</script>
 </body>
 </html>
 {{end}}
