@@ -54,6 +54,7 @@ function uniq(xs) { return [...new Set(xs)]; }
 function syncFilters() {
   const inTrack = runs.filter(r => r.track === S.track);
   fill($('f-track'), tracks.map(t => [t.key, `${t.versions[0]} → ${t.versions[t.versions.length - 1]} · ${t.label}`]), S.track);
+  $('f-track').closest('label').hidden = tracks.length < 2; // one story: nothing to pick
   const models = uniq(inTrack.map(r => r.model)).sort();
   const hvs = uniq(inTrack.map(r => r.harness + ' ' + r.hv)).sort();
   const ls = (D.langs || []).filter(l => inTrack.some(r => r.lang === l.key));
