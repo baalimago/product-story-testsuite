@@ -184,16 +184,21 @@ type Code struct {
 // try), "fixed" (after fix rounds), "slow" (tests pass, failed the speed
 // gate), "failed" (tests still failing) or "none" (not reached).
 type Cell struct {
-	Status  string   `json:"s"`
-	Fix     int      `json:"f,omitempty"`
-	Why     string   `json:"w,omitempty"`
-	Cost    float64  `json:"c"`
-	Tokens  int64    `json:"t"`
-	Minutes float64  `json:"m"`
-	Build   float64  `json:"b"`   // seconds building, all rounds
-	CPU     float64  `json:"cpu"` // CPU minutes, every container, all rounds
-	MemMiB  float64  `json:"mem"`
-	P99     *float64 `json:"p99"`
+	Status  string  `json:"s"`
+	Fix     int     `json:"f,omitempty"`
+	Why     string  `json:"w,omitempty"`
+	Cost    float64 `json:"c"`
+	Tokens  int64   `json:"t"`
+	Minutes float64 `json:"m"`
+	Build   float64 `json:"b"`   // seconds building, all rounds
+	CPU     float64 `json:"cpu"` // CPU minutes, every container, all rounds
+	// CPU minutes by phase: the agent's container, the graded build, and
+	// the service and database under tests and load.
+	CPUAgent float64  `json:"ca"`
+	CPUBuild float64  `json:"cb"`
+	CPUTest  float64  `json:"cs"`
+	MemMiB   float64  `json:"mem"`
+	P99      *float64 `json:"p99"`
 	// From the workspace, when the run kept its analysis: code lines at
 	// this version, and lines added plus removed since the one before.
 	Lines *int `json:"loc,omitempty"`
@@ -437,8 +442,22 @@ func buildRun(r results.Run, steps []results.Step, t *Track, a analysis.Run) Run
 		out.Compute.Cores = round((out.Compute.Agent+out.Compute.Build)*60/r.Seconds, 3)
 	}
 	cpu := map[string]float64{}
+	phase := map[string]*[3]float64{}
 	for _, st := range steps {
 		cpu[st.Version] += st.CPUSeconds + st.DBCPUSeconds
+		p := phase[st.Version]
+		if p == nil {
+			p = &[3]float64{}
+			phase[st.Version] = p
+		}
+		switch st.Phase {
+		case results.PhaseAgent:
+			p[0] += st.CPUSeconds
+		case results.PhaseBuild:
+			p[1] += st.CPUSeconds
+		default:
+			p[2] += st.CPUSeconds + st.DBCPUSeconds
+		}
 	}
 	build := 0.0
 	by := map[string]results.Version{}
@@ -456,6 +475,9 @@ func buildRun(r results.Run, steps []results.Step, t *Track, a analysis.Run) Run
 			Fix: v.FixRounds, Cost: round(v.HarnessCostUSD, 3), Tokens: v.TokensTotal,
 			Minutes: round(v.AgentSeconds/60, 1), Build: round(v.BuildSeconds, 1),
 			MemMiB: round(float64(v.ServicePeakMem)/(1<<20), 1), CPU: round(cpu[ver]/60, 2),
+		}
+		if p := phase[ver]; p != nil {
+			c.CPUAgent, c.CPUBuild, c.CPUTest = round(p[0]/60, 2), round(p[1]/60, 2), round(p[2]/60, 2)
 		}
 		build += v.BuildSeconds
 		out.Fix += v.FixRounds

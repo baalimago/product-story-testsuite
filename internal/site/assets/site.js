@@ -27,12 +27,13 @@ const METRICS = {
   cum: {fmt: tok, axis: tok, note: 'Tokens through the meter so far, every release and fix round: input, output and cache tokens.'},
   c: {fmt: money, axis: v => '$' + num(v), note: 'What the harness reported for the release, in dollars at list price.'},
   t: {fmt: tok, axis: tok, note: 'Tokens through the meter for the release, fix rounds included.'},
-  m: {fmt: v => num(v) + ' min', axis: v => num(v), note: 'Wall time the agent worked on the release.'},
-  b: {fmt: v => num(v) + ' s', axis: v => num(v) + ' s', note: 'Seconds the release took to build in a fresh container, every round counted: compile time, not agent time. The table below has the minutes per run.'},
+  m: {fmt: v => num(v) + ' min', axis: v => num(v) + ' min', phase: 'agent', note: 'Agent phase, clock time: minutes from handing the agent the release until it says done, fix rounds included. Mostly waiting on the model.'},
+  ca: {fmt: v => num(v) + ' min', axis: v => num(v) + ' min', phase: 'agent', note: 'Agent phase, CPU time: processor minutes in the agent\'s container, i.e. the harness plus every build, test and curl the agent ran itself while working.'},
+  b: {fmt: v => num(v) + ' s', axis: v => num(v) + ' s', phase: 'build', note: 'Build phase, clock time: seconds the graded build took after the agent finished, every fix round counted. This is the wait before the hidden tests can start.'},
+  cb: {fmt: v => num(v) + ' s', axis: v => num(v) + ' s', phase: 'build', note: 'Build phase, CPU time: processor seconds the graded build used, every fix round counted. Above its clock time when the compiler works on several cores.'},
+  cs: {fmt: v => num(v) + ' min', axis: v => num(v) + ' min', phase: 'test', note: 'Test phase, CPU time: processor minutes the service and its database used under the hidden tests and the load test.'},
   loc: {fmt: v => Math.round(v).toLocaleString('en') + ' lines', axis: tok, note: 'Source lines that are not blank or only a comment, the agent\'s own tests included.'},
   ch: {fmt: v => Math.round(v).toLocaleString('en') + ' lines', axis: tok, note: 'Lines added plus removed since the release before.'},
-  sim: {fmt: pct, axis: pct, note: 'How alike the runs of one language are at each release: mean over all pairs. Needs two runs.'},
-  cpu: {fmt: v => num(v) + ' CPU-min', axis: v => num(v), note: 'CPU minutes spent on the release in every container: the agent\'s (the harness and its own builds and tests), the graded build, and the service and database under tests and load.'},
   mem: {fmt: v => num(v) + ' MiB', axis: v => num(v)},
   p99: {fmt: v => num(v) + ' ms', axis: v => num(v)},
 };
@@ -292,12 +293,8 @@ function drawCost(es) {
 
 // through the story
 function series(e, metric) {
-  if (metric === 'sim') {
-    const s = (D.sims || {})[S.track + '|' + e.key];
-    return (tracks.find(t => t.key === S.track) || {versions: []}).versions.map((_, i) => s && s.mean[i] !== null && s.mean[i] !== undefined ? s.mean[i] : null);
-  }
   return (tracks.find(t => t.key === S.track) || {versions: []}).versions.map((_, i) => {
-    const xs = e.done.map(r => metric === 'cum' ? r.cum[i] : metric === 'p99' ? r.cells[i].p99 : r.cells[i].s === 'none' ? null : r.cells[i][metric])
+    const xs = e.done.map(r => metric === 'cum' ? r.cum[i] : metric === 'p99' ? r.cells[i].p99 : r.cells[i].s === 'none' ? null : metric === 'cb' ? r.cells[i].cb * 60 : r.cells[i][metric])
       .filter(v => v !== null && v !== undefined && !(metric === 'mem' && v === 0));
     return xs.length ? mean(xs) : null;
   });
@@ -309,7 +306,7 @@ function drawLines(es) {
   if (!W || !t) return;
   const vers = t.versions, M = METRICS[S.metric];
   $('lines-keys').innerHTML = '';
-  $('lines-note').textContent = M.note || '';
+  $('lines-note').textContent = (M.note || '') + (M.phase ? ' Clock time is how long it took on the wall; CPU time is the processor work done in it, which is above the clock time when several cores work at once and far below it while a process waits.' : '');
   const ss = es.filter(e => e.done.length).map(e => ({e, vals: series(e, S.metric)})).filter(s => s.vals.some(v => v !== null));
   if (!ss.length && es.some(e => e.done.length)) { box.innerHTML = '<p class="empty">Not recorded for these runs: they were added without their workspace.</p>'; return; }
   if (!ss.length) { box.innerHTML = '<p class="empty">No complete runs match these filters.</p>'; return; }
@@ -389,29 +386,24 @@ function drawWork(es, V) {
   const code = k => r => r.code ? r.code[k] : null;
   const live = es.filter(e => e.done.length);
   const work = [
-    ['Tokens', r => r.tokens, tok], ['Spend', r => r.cost, money], ['Agent min', r => r.hours * 60, num], ['Build min', r => r.bm, num],
+    ['Tokens', r => r.tokens, tok], ['Spend', r => r.cost, money], ['Agent clock min', r => r.hours * 60, num], ['Agent CPU min', r => r.cpu.agent, num], ['Build clock min', r => r.bm, num], ['Build CPU min', r => r.cpu.build, num], ['Tests CPU min', r => r.cpu.svc, num],
     ['Fix rounds', r => r.fix, num], ['Clean first try', r => r.first, v => num(v) + '/' + V],
     ['Tool calls', code('tools'), int], ['Test runs', code('testruns'), num], ['curl', code('curl'), num], ['Builds', code('builds'), num],
     ['Crashes', r => r.crashes, num],
-    ['CPU min', r => r.cpu.agent + r.cpu.build + r.cpu.svc, num], ['Compute', r => r.cpu.usd, v => '$' + v.toFixed(3)],
+    ['Compute', r => r.cpu.usd, v => '$' + v.toFixed(3)],
   ];
   const codes = [
     ['Code lines', code('lines'), int], ['Lines changed', code('churn'), int], ['Tests written', code('tests'), int],
     ['Tests, share of code', code('testshare'), pct], ['Dependencies', code('deps'), num], ['Files touched per release', code('touched'), num],
     ['Rewrites', code('rewrites'), num], ['First release\'s code left', code('survival'), pct], ['Regressions', code('regressions'), num],
-    ['Similarity', null, pct],
   ];
   const table = (cols, id) => {
     $(id).innerHTML = !live.length ? '' : `<thead><tr><th></th>${cols.map(c => `<th class="n">${esc(c[0])}</th>`).join('')}</tr></thead><tbody>` +
-      live.map(e => `<tr>${who(e)}${cols.map(c => {
-        if (c[1]) return stat(e, c[1], c[2]);
-        const s = (D.sims || {})[S.track + '|' + e.key], last = s ? s.mean.filter(v => v !== null && v !== undefined).pop() : undefined;
-        return `<td class="n">${last === undefined ? '–' : pct(last)}</td>`;
-      }).join('')}</tr>`).join('') + '</tbody>';
+      live.map(e => `<tr>${who(e)}${cols.map(c => stat(e, c[1], c[2])).join('')}</tr>`).join('') + '</tbody>';
   };
   table(work, 'work'); table(codes, 'code');
   $('code-note').textContent = live.some(e => e.done.some(r => r.code)) ?
-    'Clean first try: releases that passed the tests and the speed gate with no fix round. Test runs, curl and builds count the agent\'s own shell commands. Rewrites: releases that kept under 40% of the code before. Regressions: tests that passed at the end of one release and failed on the next one\'s first try.' :
+    'Clock time is how long a phase took on the wall; CPU time is the processor work done in it. Agent: the agent working, its own builds and tests included. Build: the graded build after it says done. Tests: the service and database under the hidden tests and load. Clean first try: releases that passed the tests and the speed gate with no fix round. Test runs, curl and builds count the agent\'s own shell commands. Rewrites: releases that kept under 40% of the code before. Regressions: tests that passed at the end of one release and failed on the next one\'s first try.' :
     'These runs were added without their workspace, so the code was not measured.';
 }
 
@@ -455,21 +447,6 @@ function drawCompute(es) {
     `Graded builds keep the dependency and compile caches between releases, like CI with a cache. The agent's container counts the harness too, so its own builds can't be told apart from it.`;
 }
 
-// how alike
-function drawSims(es) {
-  const live = es.map(e => ({e, s: (D.sims || {})[S.track + '|' + e.key]})).filter(x => x.s && x.s.matrix);
-  if (!live.length) { $('sims').innerHTML = '<p class="empty">Needs two runs of the same language, model and harness, added with their workspace.</p>'; return; }
-  const byName = Object.fromEntries(runs.map(r => [r.name, r]));
-  $('sims').innerHTML = live.map(({e, s}) => {
-    const labs = s.runs.map((n, i) => 'Run ' + (i + 1));
-    const cell = v => v === null || v === undefined ? '<td class="n dim">·</td>' : `<td class="n" style="background:color-mix(in srgb, var(--s${e.sw}) ${Math.round(v * .7)}%, transparent)">${pct(v)}</td>`;
-    const last = s.mean.filter(v => v !== null && v !== undefined).pop();
-    return `<figure class="sim"><figcaption><span class="sw s${e.sw}"></span><b>${esc(shortLabel(e, es))}</b> ${pct(last)} on average at ${esc(s.at)}</figcaption>
-      <table class="data"><thead><tr><th></th>${labs.map(l => `<th class="n">${l}</th>`).join('')}</tr></thead><tbody>` +
-      s.matrix.map((row, i) => `<tr><td title="${esc(byName[s.runs[i]] ? runDate(byName[s.runs[i]]) + ' UTC' : s.runs[i])}">${labs[i]}</td>${row.map(cell).join('')}</tr>`).join('') + '</tbody></table></figure>';
-  }).join('');
-}
-
 // table view
 function drawTable(es, V) {
   let rank = 0;
@@ -486,7 +463,7 @@ function render() {
   const rs = view(), es = entriesOf(rs);
   const t = tracks.find(t => t.key === S.track), V = t ? t.versions.length : 0;
   $('f-count').textContent = `${rs.length} run${rs.length === 1 ? '' : 's'}`;
-  drawCost(es); drawLines(es); drawRuns(es); drawCompute(es); drawWork(es, V); drawSims(es); drawTable(es, V);
+  drawCost(es); drawLines(es); drawRuns(es); drawCompute(es); drawWork(es, V); drawTable(es, V);
 }
 syncFilters();
 [['f-track', 'track'], ['f-model', 'model'], ['f-hv', 'hv'], ['f-lang', 'lang'], ['f-group', 'group']].forEach(([id, k]) => {

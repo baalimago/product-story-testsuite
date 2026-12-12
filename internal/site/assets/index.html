@@ -91,12 +91,13 @@
         <div class="seg" role="tablist" aria-label="Measure">
           <button type="button" role="tab" data-metric="t" aria-selected="true">Tokens per release</button>
           <button type="button" role="tab" data-metric="c">Spend per release</button>
-          <button type="button" role="tab" data-metric="m">Agent minutes</button>
-          <button type="button" role="tab" data-metric="b">Build time</button>
-          <button type="button" role="tab" data-metric="cpu">CPU minutes</button>
+          <button type="button" role="tab" data-metric="m">Agent clock time</button>
+          <button type="button" role="tab" data-metric="ca">Agent CPU</button>
+          <button type="button" role="tab" data-metric="b">Build clock time</button>
+          <button type="button" role="tab" data-metric="cb">Build CPU</button>
+          <button type="button" role="tab" data-metric="cs">Tests CPU</button>
           <button type="button" role="tab" data-metric="loc">Code lines</button>
           <button type="button" role="tab" data-metric="ch">Lines changed</button>
-          <button type="button" role="tab" data-metric="sim">Similarity</button>
           <button type="button" role="tab" data-metric="mem">Service MiB</button>
           <button type="button" role="tab" data-metric="p99">p99 ms</button>
         </div>
@@ -137,12 +138,6 @@
       <div class="scroll"><table class="data" id="work"></table></div>
       <div class="scroll"><table class="data" id="code"></table></div>
       <p class="sub" id="code-note"></p>
-    </div>
-
-    <div class="panel">
-      <h2><span class="tk-gk">KNL-206</span>How alike the solutions are</h2>
-      <p class="sub">Runs of the same language, model and harness, compared pair by pair at the last release: the share of five-token sequences two solutions have in common, with comments, layout and string contents left out. 100% is the same code.</p>
-      <div id="sims" class="sims"></div>
     </div>
 
     <details class="panel tablev">
