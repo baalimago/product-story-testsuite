@@ -134,9 +134,11 @@ function yAxis(vals, lg, H, m) {
     for (let p = lo; p <= top * 1.001; p *= 10) [1, 2, 5].forEach(k => { if (p * k <= top * 1.001) ticks.push(p * k); });
     return {y: v => H - m.b - Math.log10(Math.max(v, lo) / lo) / Math.log10(top / lo) * span, ticks};
   }
-  const nt = niceTop(hi), ticks = [];
-  for (let v = 0; v <= nt.top + 1e-9; v += nt.step) ticks.push(v);
-  return {y: v => H - m.b - v / nt.top * span, ticks};
+  // a change can be negative: then the axis reaches below zero too
+  const low = Math.min(0, ...vs), nt = niceTop(hi - low), bot = low < 0 ? -Math.ceil(-low / nt.step - 1e-9) * nt.step : 0;
+  const top = Math.max(nt.step, Math.ceil(hi / nt.step - 1e-9) * nt.step), ticks = [];
+  for (let v = bot; v <= top + 1e-9; v += nt.step) ticks.push(Math.abs(v) < 1e-9 ? 0 : v);
+  return {y: v => H - m.b - (v - bot) / (top - bot) * span, ticks};
 }
 function markScale(lg) { document.querySelectorAll('#cost-scale button').forEach(b => b.setAttribute('aria-selected', String((b.dataset.scale === 'log') === lg))); }
 // a linear axis top just above the data, on a round step
@@ -284,22 +286,37 @@ function drawCost(es) {
 }
 
 // through the story
-function series(e, metric) {
-  return (tracks.find(t => t.key === S.track) || {versions: []}).versions.map((_, i) => {
-    const xs = e.done.map(r => metric === 'cum' ? r.cum[i] : metric === 'p99' ? r.cells[i].p99 : r.cells[i].s === 'none' ? null : metric === 'cb' ? r.cells[i].cb * 60 : r.cells[i][metric])
-      .filter(v => v !== null && v !== undefined && !(ZERO_IS_MISSING.has(metric) && v === 0));
-    return xs.length ? mean(xs) : null;
+// Each measure is recorded either per release (tokens, spend, times) or as
+// a level (code lines, p99). Totals sum the per-release ones; per release
+// takes the difference of a level. p99 has no total.
+const LEVEL = new Set(['loc', 'p99']);
+function modeOf(m) { return m === 'p99' ? null : S.mode || (m === 'cum' || m === 'loc' ? 'total' : 'delta'); }
+function rawOf(r, i, metric) {
+  const c = r.cells[i];
+  if (metric !== 'p99' && c.s === 'none') return null;
+  const v = metric === 'cum' ? c.t : metric === 'cb' ? c.cb * 60 : c[metric];
+  return v === undefined || (ZERO_IS_MISSING.has(metric) && v === 0) ? null : v;
+}
+function series(e, metric, mode) {
+  const n = (tracks.find(t => t.key === S.track) || {versions: []}).versions.length;
+  const native = LEVEL.has(metric) ? 'total' : 'delta';
+  const per = e.done.map(r => {
+    const raw = Array.from({length: n}, (_, i) => rawOf(r, i, metric));
+    if (!mode || mode === native) return raw;
+    if (native === 'delta') { let sum = 0; return raw.map(v => v === null ? null : (sum += v)); }
+    let prev = 0; return raw.map(v => { if (v === null) return null; const d = v - prev; prev = v; return d; });
   });
+  return Array.from({length: n}, (_, i) => { const xs = per.map(a => a[i]).filter(v => v !== null); return xs.length ? mean(xs) : null; });
 }
 function drawLines(es) {
   const box = $('lines'), t = tracks.find(t => t.key === S.track);
   const W = box.clientWidth, H = box.clientHeight;
   box.innerHTML = '';
   if (!W || !t) return;
-  const vers = t.versions, M = METRICS[S.metric];
+  const vers = t.versions, M = METRICS[S.metric === 'cum' ? 't' : S.metric], mode = modeOf(S.metric);
   $('lines-keys').innerHTML = '';
-  $('lines-note').textContent = M.note || '';
-  const ss = es.filter(e => e.done.length).map(e => ({e, vals: series(e, S.metric)})).filter(s => s.vals.some(v => v !== null));
+  $('lines-note').textContent = (M.note || '') + (mode && mode !== (LEVEL.has(S.metric) ? 'total' : 'delta') ? (mode === 'total' ? ' Shown as a running total.' : ' Shown as the change from the release before.') : '');
+  const ss = es.filter(e => e.done.length).map(e => ({e, vals: series(e, S.metric, mode)})).filter(s => s.vals.some(v => v !== null));
   if (!ss.length && es.some(e => e.done.length)) { box.innerHTML = '<p class="empty">Not recorded for these runs: they were added without their workspace.</p>'; return; }
   if (!ss.length) { box.innerHTML = '<p class="empty">No complete runs match these filters.</p>'; return; }
   const narrow = W < 560;
@@ -407,7 +424,7 @@ function syncTabs(es) {
   const live = es.filter(e => e.done.length);
   document.querySelectorAll('.tabs [data-metric]').forEach(b => {
     const m = b.dataset.metric;
-    b.hidden = m !== 'cum' && !live.some(e => series(e, m).some(v => v !== null));
+    b.hidden = m !== 'cum' && !live.some(e => series(e, m, null).some(v => v !== null));
   });
   // narrow screens get the same choice as a menu
   fill($('f-metric'), [...document.querySelectorAll('.tabs [data-metric]')].filter(b => !b.hidden).map(b => [b.dataset.metric, b.textContent]), S.metric);
@@ -421,13 +438,14 @@ function syncTabs(es) {
 // one chart, many measures: the running token cost has its own view
 function showTab() {
   syncTabs(entriesOf(view()));
-  const cum = S.metric === 'cum';
-  $('cost-view').hidden = !cum; $('lines-view').hidden = cum;
+  const mode = modeOf(S.metric), cum = S.metric === 'cum' && mode === 'total';
+  $('cost-view').hidden = !cum; $('lines-view').hidden = cum; $('cost-mode').hidden = !mode;
+  document.querySelectorAll('#cost-mode button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.mode === mode)));
   const es = entriesOf(view());
   if (cum) drawCost(es);
   else {
     const b = document.querySelector(`[data-metric="${S.metric}"]`);
-    $('cost-title').textContent = (b ? b.textContent : '') + ', release by release';
+    $('cost-title').textContent = (b ? b.textContent : '') + (mode === 'total' ? ', running total' : mode === 'delta' ? ', per release' : ', release by release');
     drawLines(es);
   }
 }
@@ -455,6 +473,7 @@ document.querySelectorAll('.seg').forEach(seg => seg.addEventListener('click', e
   if (!b) return;
   seg.querySelectorAll('button').forEach(o => o.setAttribute('aria-selected', o === b ? 'true' : 'false'));
   if (b.dataset.scale) { S.scale = b.dataset.scale; showTab(); return; }
+  if (b.dataset.mode) { S.mode = b.dataset.mode; showTab(); return; }
   S.metric = b.dataset.metric;
   showTab();
 }));
