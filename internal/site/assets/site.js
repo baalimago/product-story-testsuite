@@ -25,27 +25,25 @@ const STATUS = {first: 'passed on the first try', fixed: 'passed after fix round
 const pct = v => num(v) + '%';
 const METRICS = {
   cum: {fmt: tok, axis: tok, note: 'Tokens through the meter so far, every release and fix round: input, output and cache tokens.'},
-  c: {fmt: money, axis: v => '$' + num(v), note: 'What the harness reported for the release, in dollars at list price.'},
+  c: {fmt: money, axis: v => '$' + num(v), note: 'Dollars per release at list price, fix rounds included.'},
   t: {fmt: tok, axis: tok, note: 'Tokens through the meter for the release, fix rounds included.'},
-  m: {fmt: v => num(v) + ' min', axis: v => num(v) + ' min', phase: 'agent', note: 'Agent phase, clock time: minutes from handing the agent the release until it says done, fix rounds included. Mostly waiting on the model.'},
+  m: {fmt: v => num(v) + ' min', axis: v => num(v) + ' min', phase: 'agent', note: 'Minutes the agent worked on each release, fix rounds included. Mostly waiting on the model.'},
   ca: {fmt: v => num(v) + ' min', axis: v => num(v) + ' min', phase: 'agent', note: 'Agent phase, CPU time: processor minutes in the agent\'s container, i.e. the harness plus every build, test and curl the agent ran itself while working.'},
-  b: {fmt: v => num(v) + ' s', axis: v => num(v) + ' s', phase: 'build', note: 'Build phase, clock time: seconds the graded build took after the agent finished, every fix round counted. This is the wait before the hidden tests can start.'},
-  cb: {fmt: v => num(v) + ' s', axis: v => num(v) + ' s', phase: 'build', note: 'Build phase, CPU time: processor seconds the graded build used, every fix round counted. Above its clock time when the compiler works on several cores.'},
+  b: {fmt: v => num(v) + ' s', axis: v => num(v) + ' s', phase: 'build', note: 'Seconds the graded build took after the agent finished, fix rounds included: the wait before the tests can run.'},
+  cb: {fmt: v => num(v) + ' s', axis: v => num(v) + ' s', phase: 'build', note: 'Processor seconds that graded build used. Above its build time when the compiler works on several cores.'},
   cs: {fmt: v => num(v) + ' min', axis: v => num(v) + ' min', phase: 'test', note: 'Test phase, CPU time: processor minutes the service and its database used under the hidden tests and the load test.'},
   loc: {fmt: v => Math.round(v).toLocaleString('en') + ' lines', axis: tok, note: 'Source lines that are not blank or only a comment, the agent\'s own tests included.'},
   ch: {fmt: v => Math.round(v).toLocaleString('en') + ' lines', axis: tok, note: 'Lines added plus removed since the release before.'},
   mem: {fmt: v => num(v) + ' MiB', axis: v => num(v)},
-  p99: {fmt: v => num(v) + ' ms', axis: v => num(v)},
+  p99: {fmt: v => num(v) + ' ms', axis: v => num(v) + ' ms', note: 'Slowest 1% of responses under the load test, in milliseconds.'},
 };
 const runs = (D.runs || []).map(r => {
   let sum = 0;
   r.cum = r.cells.map(c => c.s === 'none' ? null : (sum += c.t));
-  let mins = 0;
-  r.cumM = r.cells.map(c => c.s === 'none' ? null : (mins += c.m || 0));
   return r;
 });
 const tracks = D.tracks || [];
-const S = {track: tracks.length ? tracks[0].key : '', model: '', hv: '', lang: '', metric: 'cum', order: 'cost', group: 'lang', x: 'rel', log: true};
+const S = {track: tracks.length ? tracks[0].key : '', model: '', hv: '', lang: '', metric: 'cum', order: 'cost', group: 'lang'};
 
 // filters
 function fill(sel, opts, value) {
@@ -93,7 +91,7 @@ function entriesOf(rs) {
     e.per = e.passed ? e.cost / e.passed : null;
     return e;
   });
-  es.sort((a, b) => (a.passed === null) - (b.passed === null) || (b.passed - a.passed) || (S.order === 'time' ? a.hours - b.hours : a.cost - b.cost));
+  es.sort((a, b) => (a.passed === null) - (b.passed === null) || (b.passed - a.passed) || (S.order === 'time' ? a.hours - b.hours : a.tokens - b.tokens));
   return es;
 }
 const modelOf = e => e.model ? modelName(e.model) : uniq(e.runs.map(r => r.model)).length + ' models';
@@ -123,6 +121,8 @@ function niceMax(v) {
   const p = Math.pow(10, Math.floor(Math.log10(v))), m = v / p;
   return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p;
 }
+// a linear axis top just above the data, on a round step
+function niceTop(v) { const st = niceMax(v / 4); return {top: Math.ceil(v / st - 1e-9) * st || 1, step: st}; }
 function tipAt(box, html, x, y) {
   let tip = box.querySelector('.tip');
   if (!tip) { tip = document.createElement('div'); tip.className = 'tip'; box.appendChild(tip); }
@@ -172,12 +172,12 @@ function drawCost(es) {
   const W = box.clientWidth, H = box.clientHeight;
   box.innerHTML = '';
   if (!W || !t) return;
-  const vers = t.versions, byTime = S.x === 'time';
+  const vers = t.versions;
   const avg = (e, f) => vers.map((_, i) => { const xs = e.done.map(r => r[f][i]).filter(v => v !== null && v !== undefined); return xs.length ? mean(xs) : null; });
-  const ss = es.filter(e => e.done.length).map(e => ({e, ys: avg(e, 'cum'), ms: avg(e, 'cumM')}))
-    .map(s => ({...s, xs: byTime ? s.ms : s.ys.map((_, i) => i)})).filter(s => s.ys.some(v => v !== null));
+  const ss = es.filter(e => e.done.length).map(e => ({e, ys: avg(e, 'cum')}))
+    .map(s => ({...s, xs: s.ys.map((_, i) => i)})).filter(s => s.ys.some(v => v !== null));
   if (!ss.length) { box.innerHTML = '<p class="empty">No complete runs match these filters.</p>'; $('cost-title').textContent = 'Cost in tokens'; $('cost-sub').textContent = ''; $('cost-warn').textContent = ''; $('cost-keys').innerHTML = ''; return; }
-  ss.forEach(s => { s.li = s.ys.map((v, i) => v === null ? -1 : i).filter(i => i >= 0).pop(); s.end = s.ys[s.li]; s.mins = s.ms[s.li]; });
+  ss.forEach(s => { s.li = s.ys.map((v, i) => v === null ? -1 : i).filter(i => i >= 0).pop(); s.end = s.ys[s.li]; });
   // the fewest tokens over the whole story, among those that got as far as anyone
   const far = Math.max(...ss.map(s => s.li));
   const best = ss.filter(s => s.li === far).sort((a, b) => a.end - b.end)[0];
@@ -188,39 +188,31 @@ function drawCost(es) {
   // a winner is only named when the rows ran the same setups
   $('cost-title').textContent = mix ? `Cost in tokens, ${({lang: 'by language', model: 'by model', harness: 'by harness'})[S.group]}` :
     ss.length > 1 ? `${name(best)} spends the fewest tokens: ${tok(best.end)}` : `${name(best)}: ${tok(best.end)} tokens`;
-  $('cost-sub').textContent = (byTime ? 'Each dot is a release, at the agent minutes and tokens spent so far. Lower is cheaper, further left is faster.' :
-    'Tokens through the meter so far, every fix round counted: input, output and cache. A steep step is a release that hurt.') +
+  $('cost-sub').textContent = 'Tokens spent so far, fix rounds included: input, output and cache.' +
     (ss.length > 1 && worst !== best && !mix ? ` The dearest, ${name(worst)}, spends ${num(worst.end / best.end)}× as much.` : '');
   const narrow = W < 640;
   const labW = narrow ? 0 : Math.min(300, Math.max(...ss.map(s => name(s).length)) * 7.2 + 64);
-  const m = {l: narrow ? 44 : 56, r: narrow ? 16 : labW + 36, t: 12, b: byTime ? 40 : 28};
-  const ytop = niceMax(Math.max(...ss.map(s => s.end))), lg = S.log;
+  const m = {l: narrow ? 44 : 56, r: narrow ? 16 : labW + 36, t: 12, b: 28};
+  // log only when the rows are too far apart to read on a linear axis
+  const ymax = Math.max(...ss.map(s => s.end)), lg = ymax / Math.min(...ss.map(s => s.end)) > 5;
+  const lin = niceTop(ymax), ytop = lg ? niceMax(ymax) : lin.top;
   const ylo = lg ? Math.pow(10, Math.floor(Math.log10(Math.min(...ss.flatMap(s => s.ys).filter(v => v > 0))))) : 0;
-  const tmax = Math.max(...ss.map(s => s.mins || 0)) || 1, xstep = niceMax(tmax / 4);
-  const xtop = byTime ? Math.ceil(tmax / xstep) * xstep : Math.max(1, vers.length - 1);
+  const xtop = Math.max(1, vers.length - 1);
   const x = v => m.l + v / xtop * (W - m.l - m.r);
   const y = lg ? v => H - m.b - Math.log10(Math.max(v, ylo) / ylo) / Math.log10(ytop / ylo) * (H - m.t - m.b) :
     v => H - m.b - v / ytop * (H - m.t - m.b);
   const svg = el('svg', {viewBox: `0 0 ${W} ${H}`});
   const yticks = [];
   if (lg) { for (let p = ylo; p <= ytop * 1.001; p *= 10) [1, 2, 5].forEach(k => { if (p * k <= ytop * 1.001) yticks.push(p * k); }); }
-  else for (let k = 0; k <= 4; k++) yticks.push(ytop * k / 4);
+  else for (let v = 0; v <= ytop + 1e-9; v += lin.step) yticks.push(v);
   yticks.forEach((v, k) => {
     el('line', {x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: k ? 'var(--rule2)' : 'var(--rule)'}, svg);
     el('text', {x: m.l - 8, y: y(v) + 4, 'text-anchor': 'end'}, svg).textContent = tok(v);
   });
   el('text', {x: m.l + 4, y: m.t - 2}, svg).textContent = '↑ tokens so far' + (lg ? ', log scale' : '');
   const majors = new Set(t.majors);
-  if (byTime) {
-    for (let v = 0, k = 0; v <= xtop + 1e-9; v += xstep, k++) {
-      if (k) el('line', {x1: x(v), x2: x(v), y1: m.t, y2: H - m.b, stroke: 'var(--rule2)'}, svg);
-      el('text', {x: x(v), y: H - m.b + 18, 'text-anchor': 'middle'}, svg).textContent = num(v);
-    }
-    el('text', {x: W - m.r, y: H - 4, 'text-anchor': 'end'}, svg).textContent = 'agent minutes so far →';
-  } else {
-    vers.forEach((v, i) => { if (majors.has(i) && i > 0) el('line', {x1: x(i), x2: x(i), y1: m.t, y2: H - m.b, stroke: 'var(--rule)', 'stroke-dasharray': '3 3'}, svg); });
-    xLabels(svg, vers, majors, x, H - m.b + 18, narrow);
-  }
+  vers.forEach((v, i) => { if (majors.has(i) && i > 0) el('line', {x1: x(i), x2: x(i), y1: m.t, y2: H - m.b, stroke: 'var(--rule)', 'stroke-dasharray': '3 3'}, svg); });
+  xLabels(svg, vers, majors, x, H - m.b + 18, narrow);
   const models = uniq(ss.map(s => s.e.model));
   // the cheapest is drawn last, so it sits on top
   ss.sort((a, b) => b.end - a.end).forEach(s => {
@@ -246,7 +238,7 @@ function drawCost(es) {
       const tx = el('text', {x: W - m.r + 34, y: o.yy + 4, class: 'lab'}, o.s.g);
       tx.textContent = name(o.s);
       el('text', {x: W - 2, y: o.yy + 4, 'text-anchor': 'end'}, o.s.g).textContent = tok(o.s.end);
-      el('path', {d: `M${x(o.s.xs[o.s.li]) + 6} ${y(o.s.end)}H${W - m.r + 6}C${W - m.r + 18} ${y(o.s.end)} ${W - m.r + 14} ${o.yy} ${W - m.r + 30} ${o.yy}`, fill: 'none', stroke: `var(--s${o.s.e.sw})`, 'stroke-width': 1.5, opacity: byTime ? .35 : .6}, o.s.g);
+      el('path', {d: `M${x(o.s.xs[o.s.li]) + 6} ${y(o.s.end)}H${W - m.r + 6}C${W - m.r + 18} ${y(o.s.end)} ${W - m.r + 14} ${o.yy} ${W - m.r + 30} ${o.yy}`, fill: 'none', stroke: `var(--s${o.s.e.sw})`, 'stroke-width': 1.5, opacity: .6}, o.s.g);
     });
   }
   const cross = el('line', {y1: m.t, y2: H - m.b, stroke: 'var(--ink)', opacity: 0}, svg);
@@ -256,20 +248,6 @@ function drawCost(es) {
   const row = (s, v, on) => `<div class="row${on ? ' on' : ''}"><span><span class="sw s${s.e.sw}"></span>${esc(name(s))}</span><span>${tok(v)}</span></div>`;
   const move = ev => {
     const r = svg.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
-    if (byTime) {
-      // the nearest dot
-      let hit = null, dd = Infinity;
-      ss.forEach(s => s.ys.forEach((v, i) => {
-        if (v === null || s.xs[i] === null) return;
-        const d2 = (x(s.xs[i]) - px) ** 2 + (y(v) - py) ** 2;
-        if (d2 < dd) { dd = d2; hit = {s, i}; }
-      }));
-      if (!hit || dd > 60 * 60) { focus(null); hideTip(box); return; }
-      const {s, i} = hit;
-      focus(s);
-      tipAt(box, `<b>${esc(vers[i])}</b><div class="row thin"><span>${esc(name(s))}</span></div><div class="row"><span>Tokens so far</span><span>${tok(s.ys[i])}</span></div><div class="row"><span>Agent time so far</span><span>${num(s.xs[i])} min</span></div>`, x(s.xs[i]), y(s.ys[i]));
-      return;
-    }
     const i = Math.max(0, Math.min(vers.length - 1, Math.round((px - m.l) / ((W - m.l - m.r) / Math.max(1, vers.length - 1)))));
     if (px > W - m.r + 20) {
       // over the labels: the nearest label's line
@@ -306,19 +284,18 @@ function drawLines(es) {
   if (!W || !t) return;
   const vers = t.versions, M = METRICS[S.metric];
   $('lines-keys').innerHTML = '';
-  $('lines-note').textContent = (M.note || '') + (M.phase ? ' Clock time is how long it took on the wall; CPU time is the processor work done in it, which is above the clock time when several cores work at once and far below it while a process waits.' : '');
+  $('lines-note').textContent = M.note || '';
   const ss = es.filter(e => e.done.length).map(e => ({e, vals: series(e, S.metric)})).filter(s => s.vals.some(v => v !== null));
   if (!ss.length && es.some(e => e.done.length)) { box.innerHTML = '<p class="empty">Not recorded for these runs: they were added without their workspace.</p>'; return; }
   if (!ss.length) { box.innerHTML = '<p class="empty">No complete runs match these filters.</p>'; return; }
   const narrow = W < 560;
   const models = uniq(ss.map(s => s.e.model));
   const m = {l: narrow ? 44 : 56, r: narrow ? 84 : 140, t: 12, b: 28};
-  const top = niceMax(Math.max(0, ...ss.flatMap(s => s.vals).filter(v => v !== null)));
+  const nt = niceTop(Math.max(0, ...ss.flatMap(s => s.vals).filter(v => v !== null))), top = nt.top;
   const x = i => m.l + i * (W - m.l - m.r) / Math.max(1, vers.length - 1);
   const y = v => H - m.b - v / top * (H - m.t - m.b);
   const svg = el('svg', {viewBox: `0 0 ${W} ${H}`});
-  for (let k = 0; k <= 4; k++) {
-    const v = top * k / 4;
+  for (let v = 0, k = 0; v <= top + 1e-9; v += nt.step, k++) {
     el('line', {x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), stroke: k ? 'var(--rule2)' : 'var(--rule)'}, svg);
     el('text', {x: m.l - 8, y: y(v) + 4, 'text-anchor': 'end'}, svg).textContent = M.axis(v);
   }
@@ -358,19 +335,20 @@ function drawLines(es) {
 
 // every run
 function drawRuns(es) {
-  const box = $('runs'), t = tracks.find(t => t.key === S.track);
-  if (!t || !es.length) { box.innerHTML = ''; return; }
+  const box = $('runs'), sel = $('f-run'), t = tracks.find(t => t.key === S.track);
+  const rs = es.flatMap(e => e.runs.map(r => ({e, r})));
+  if (!t || !rs.length) { box.innerHTML = ''; sel.innerHTML = ''; $('run-sum').textContent = ''; return; }
+  if (!rs.some(x => x.r.name === S.run)) S.run = rs[0].r.name;
+  fill(sel, rs.map(({r}) => [r.name, `${langName(r.lang)} · ${modelName(r.model)} · ${harnessName(r.harness)} · ${runDate(r)}`]), S.run);
+  const r = rs.find(x => x.r.name === S.run).r;
+  $('run-sum').textContent = `${r.passed} of ${t.versions.length} releases passed · ${tok(r.tokens)} tokens · ${money(r.cost)} · ${mins(r.hours)} agent time · ${r.fix} fix round${r.fix === 1 ? '' : 's'}${r.complete ? '' : ' · stopped early'}`;
   box.style.setProperty('--n', t.versions.length);
   const majors = new Set(t.majors);
-  let h = `<div class="bh" role="row"><span class="bl" role="columnheader">Run (UTC)</span>${t.versions.map((v, i) => `<span class="bv${majors.has(i) ? ' maj' : ''}" role="columnheader">${esc(v)}</span>`).join('')}</div>`;
-  es.forEach(e => {
-    h += `<div class="bg" role="row"><span class="bl" role="rowheader"><span class="sw s${e.sw}"></span>${esc(title(e))}<small>${esc(detail(e))}</small></span></div>`;
-    e.runs.forEach(r => {
-      h += `<div class="br${r.complete ? '' : ' partial'}" role="row"><span class="bl" role="rowheader">${esc(runDate(r))}${r.complete ? '' : ' <em>stopped</em>'}</span>` +
-        r.cells.map((c, i) => `<span class="c ${c.s}" role="cell" title="${esc(t.versions[i] + ': ' + STATUS[c.s] + (c.s === 'fixed' ? ' (' + c.f + ')' : '') + (c.w ? ': ' + c.w : '') + (c.s !== 'none' ? ' · ' + money(c.c) : ''))}">${c.s === 'fixed' ? c.f : GLYPH[c.s]}</span>`).join('') + '</div>';
-    });
-  });
-  box.innerHTML = h;
+  box.innerHTML = `<div class="bh" role="row"><span class="bl" role="columnheader"></span>${t.versions.map((v, i) => `<span class="bv${majors.has(i) ? ' maj' : ''}" role="columnheader">${esc(v)}</span>`).join('')}</div>` +
+    `<div class="br" role="row"><span class="bl" role="rowheader">Result</span>` +
+    r.cells.map((c, i) => `<span class="c ${c.s}" role="cell" title="${esc(t.versions[i] + ': ' + STATUS[c.s] + (c.s === 'fixed' ? ' (' + c.f + ')' : '') + (c.w ? ': ' + c.w : '') + (c.s !== 'none' ? ' · ' + tok(c.t) + ' tokens · ' + money(c.c) : ''))}">${c.s === 'fixed' ? c.f : GLYPH[c.s]}</span>`).join('') + '</div>' +
+    `<div class="br" role="row"><span class="bl" role="rowheader">Tokens</span>` +
+    r.cells.map(c => `<span class="v" role="cell">${c.s === 'none' ? '' : esc(tok(c.t))}</span>`).join('') + '</div>';
 }
 
 // the work and the code
@@ -385,79 +363,18 @@ function drawWork(es, V) {
   const int = v => Math.round(v).toLocaleString('en');
   const code = k => r => r.code ? r.code[k] : null;
   const live = es.filter(e => e.done.length);
-  const work = [
-    ['Tokens', r => r.tokens, tok], ['Spend', r => r.cost, money], ['Agent clock min', r => r.hours * 60, num], ['Agent CPU min', r => r.cpu.agent, num], ['Build clock min', r => r.bm, num], ['Build CPU min', r => r.cpu.build, num], ['Tests CPU min', r => r.cpu.svc, num],
-    ['Fix rounds', r => r.fix, num], ['Clean first try', r => r.first, v => num(v) + '/' + V],
-    ['Tool calls', code('tools'), int], ['Test runs', code('testruns'), num], ['curl', code('curl'), num], ['Builds', code('builds'), num],
-    ['Crashes', r => r.crashes, num],
-    ['Compute', r => r.cpu.usd, v => '$' + v.toFixed(3)],
+  const cols = [
+    ['Tokens', r => r.tokens, tok], ['Spend', r => r.cost, money], ['Agent time', r => r.hours * 60, v => num(v) + ' min'],
+    ['Build time', r => r.bm, v => num(v) + ' min'], ['Fix rounds', r => r.fix, num], ['Clean first try', r => r.first, v => num(v) + '/' + V],
+    ['Code lines', code('lines'), int], ['Regressions', code('regressions'), num],
   ];
-  const codes = [
-    ['Code lines', code('lines'), int], ['Lines changed', code('churn'), int], ['Tests written', code('tests'), int],
-    ['Tests, share of code', code('testshare'), pct], ['Dependencies', code('deps'), num], ['Files touched per release', code('touched'), num],
-    ['Rewrites', code('rewrites'), num], ['First release\'s code left', code('survival'), pct], ['Regressions', code('regressions'), num],
-  ];
-  const table = (cols, id) => {
-    $(id).innerHTML = !live.length ? '' : `<thead><tr><th></th>${cols.map(c => `<th class="n">${esc(c[0])}</th>`).join('')}</tr></thead><tbody>` +
-      live.map(e => `<tr>${who(e)}${cols.map(c => stat(e, c[1], c[2])).join('')}</tr>`).join('') + '</tbody>';
-  };
-  table(work, 'work'); table(codes, 'code');
+  $('work').innerHTML = !live.length ? '' : `<thead><tr><th></th>${cols.map(c => `<th class="n">${esc(c[0])}</th>`).join('')}</tr></thead><tbody>` +
+    live.map(e => `<tr>${who(e)}${cols.map(c => stat(e, c[1], c[2])).join('')}</tr>`).join('') + '</tbody>';
   $('code-note').textContent = live.some(e => e.done.some(r => r.code)) ?
-    'Clock time is how long a phase took on the wall; CPU time is the processor work done in it. Agent: the agent working, its own builds and tests included. Build: the graded build after it says done. Tests: the service and database under the hidden tests and load. Clean first try: releases that passed the tests and the speed gate with no fix round. Test runs, curl and builds count the agent\'s own shell commands. Rewrites: releases that kept under 40% of the code before. Regressions: tests that passed at the end of one release and failed on the next one\'s first try.' :
-    'These runs were added without their workspace, so the code was not measured.';
+    'Clean first try: releases that passed with no fix round. Regressions: tests that passed at the end of one release and failed on the next one\'s first try.' : '';
 }
 
-// compute: CPU minutes per run, split by container, and what they mean at
-// scale: cores busy with many agents developing at once, and building the
-// code in CI
-const R = D.rates || {cloud: {}, ci: {}};
-function drawCompute(es) {
-  const box = $('cpu'), live = es.filter(e => e.done.length);
-  if (!live.length) { box.innerHTML = '<p class="empty">No complete runs match these filters.</p>'; $('cpu-title').textContent = 'Compute per run'; $('cpu-sub').textContent = ''; $('cpu-warn').textContent = ''; $('cpu-note').textContent = ''; return; }
-  const m = (e, f) => mean(e.done.map(f));
-  const A = R.agents || 100, N = (R.ci.builds || 0).toLocaleString('en');
-  const rows = live.map(e => ({e, agent: m(e, r => r.cpu.agent), build: m(e, r => r.cpu.build), svc: m(e, r => r.cpu.svc),
-    usd: m(e, r => r.cpu.usd), ci: m(e, r => r.cpu.ci), pb: m(e, r => r.cpu.pb), cores: m(e, r => r.cpu.cores), wait: m(e, r => r.bm), tokens: e.cost}));
-  rows.forEach(x => { x.total = x.agent + x.build + x.svc; x.fleet = x.cores * A; x.hour = x.fleet * R.cloud.vcpu_hour; });
-  rows.sort((a, b) => b.fleet - a.fleet);
-  const max = Math.max(...rows.map(x => x.total)) || 1;
-  const top = rows[0], low = rows[rows.length - 1];
-  const share = x => x.tokens ? 100 * x.usd / x.tokens : null;
-  const shares = rows.map(share).filter(v => v !== null);
-  const lo = Math.min(...shares), hi = Math.max(...shares);
-  // a ranking is only named when the rows ran the same setups
-  const mix = mixNote(live);
-  $('cpu-warn').textContent = mix;
-  $('cpu-title').textContent = mix ? `Cores for ${A} agents, ${({lang: 'by language', model: 'by model', harness: 'by harness'})[S.group]}` :
-    rows.length > 1 && low.fleet > 0 ?
-    `${A} ${shortLabel(top.e, es)} agents keep ${Math.round(top.fleet)} cores busy; ${shortLabel(low.e, es)} needs ${Math.round(low.fleet)}` :
-    `${A} agents keep ${Math.round(top.fleet)} cores busy`;
-  $('cpu-sub').textContent = `What developing costs in machines. A run's CPU, mostly compiling, spread over its wall time, times ${A} agents working at once. ` +
-    `In dollars it is ${!shares.length ? '–' : lo.toFixed(2) === hi.toFixed(2) ? hi.toFixed(2) + '%' : lo.toFixed(2) + '–' + hi.toFixed(2) + '%'} of the token spend; the cost is cores, and time waiting on the compiler.`;
-  const usd = v => v < 0.01 ? '<$0.01' : '$' + v.toFixed(2);
-  box.innerHTML = rows.map(x => `<div class="rk" role="listitem">
-      <span class="n"></span>
-      <span class="who"><span class="sw s${x.e.sw}"></span>${esc(title(x.e))}<small>${esc(detail(x.e))}</small></span>
-      <span class="val"><b>${Math.round(x.fleet)} cores</b> for ${A} agents (${usd(x.hour)}/h) · ${num(x.wait)} min waiting on builds · ${num(x.total)} CPU-min a run · ${N} CI builds ${usd(x.ci)}</span>
-      <span class="track2 plain" title="${esc(`CPU-minutes per run: builds ${num(x.build)}, agent ${num(x.agent)}, service ${num(x.svc)}; ${usd(x.usd)} at cloud price (${share(x) !== null ? share(x).toFixed(2) + '% of tokens' : '–'}); a graded build is ${num(x.pb)} CPU-seconds`)}">${[['build', x.build], ['agent', x.agent], ['svc', x.svc]].map(([k, v]) => `<span class="fill part ${k} s${x.e.sw}" style="width:${100 * v / max}%"></span>`).join('')}</span>
-    </div>`).join('');
-  $('cpu-note').innerHTML = `Bars: CPU minutes per run, measured from each container's cgroup. Cores: the agent's container and the graded builds, CPU time over the run's wall time. Waiting: wall time of the graded builds, every round. ` +
-    `Priced at ${esc(R.cloud.name)}, $${R.cloud.vcpu_hour} per vCPU-hour and $${R.cloud.gb_hour} per GB-hour (<a href="${esc(R.cloud.source)}">source</a>, ${esc(R.as_of)}). ` +
-    `CI builds: the mean graded build's CPU time on a ${esc(R.ci.name)} at $${R.ci.per_minute} a minute (<a href="${esc(R.ci.source)}">source</a>), all ${R.ci.cores} cores busy, so the least it would cost. ` +
-    `Graded builds keep the dependency and compile caches between releases, like CI with a cache. The agent's container counts the harness too, so its own builds can't be told apart from it.`;
-}
 
-// table view
-function drawTable(es, V) {
-  let rank = 0;
-  $('table').innerHTML = `<thead><tr><th class="n">#</th><th>Language</th><th>Model</th><th>Harness</th><th class="n">Runs</th><th class="n">Passed</th><th class="n">In a row</th><th class="n">Spend</th><th class="n">Per release</th><th class="n">Tokens</th><th class="n">Agent h</th></tr></thead><tbody>` +
-    es.map(e => {
-      const ok = e.passed !== null;
-      if (ok) rank++;
-      const f = (v, g) => v === null ? '–' : g(v);
-      return `<tr><td class="n">${ok ? rank : '–'}</td><td><span class="sw s${e.sw}"></span>${esc(langOf(e))}</td><td>${esc(modelOf(e))}</td><td>${esc(harnessOf(e))}</td><td class="n">${e.done.length}${e.runs.length > e.done.length ? ' +' + (e.runs.length - e.done.length) : ''}</td><td class="n">${f(e.passed, v => num(v) + '/' + V)}</td><td class="n">${f(e.streak, num)}</td><td class="n">${f(e.cost, money)}</td><td class="n">${f(e.per, money)}</td><td class="n">${f(e.tokens, tok)}</td><td class="n">${f(e.hours, num)}</td></tr>`;
-    }).join('') + '</tbody>';
-}
 
 // A process that ran used some CPU and memory: zero means not measured.
 const ZERO_IS_MISSING = new Set(['mem', 'ca', 'cb', 'cs']);
@@ -478,7 +395,7 @@ function syncTabs(es) {
 function showTab() {
   syncTabs(entriesOf(view()));
   const cum = S.metric === 'cum';
-  $('cost-view').hidden = !cum; $('cost-opts').hidden = !cum; $('lines-view').hidden = cum;
+  $('cost-view').hidden = !cum; $('lines-view').hidden = cum;
   const es = entriesOf(view());
   if (cum) drawCost(es);
   else {
@@ -491,18 +408,16 @@ function render() {
   const rs = view(), es = entriesOf(rs);
   const t = tracks.find(t => t.key === S.track), V = t ? t.versions.length : 0;
   $('f-count').textContent = `${rs.length} run${rs.length === 1 ? '' : 's'}`;
-  showTab(); drawRuns(es); drawCompute(es); drawWork(es, V); drawTable(es, V);
+  showTab(); drawRuns(es); drawWork(es, V);
 }
 syncFilters();
-[['f-track', 'track'], ['f-model', 'model'], ['f-hv', 'hv'], ['f-lang', 'lang'], ['f-group', 'group']].forEach(([id, k]) => {
+[['f-run', 'run'], ['f-track', 'track'], ['f-model', 'model'], ['f-hv', 'hv'], ['f-lang', 'lang'], ['f-group', 'group']].forEach(([id, k]) => {
   $(id).addEventListener('change', ev => { S[k] = ev.target.value; syncFilters(); render(); });
 });
 document.querySelectorAll('.seg').forEach(seg => seg.addEventListener('click', ev => {
   const b = ev.target.closest('button');
   if (!b) return;
   seg.querySelectorAll('button').forEach(o => o.setAttribute('aria-selected', o === b ? 'true' : 'false'));
-  if (b.dataset.x) { S.x = b.dataset.x; drawCost(entriesOf(view())); return; }
-  if (b.dataset.scale) { S.log = b.dataset.scale === 'log'; drawCost(entriesOf(view())); return; }
   S.metric = b.dataset.metric;
   showTab();
 }));

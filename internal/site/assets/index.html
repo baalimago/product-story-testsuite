@@ -70,28 +70,13 @@
     <div class="panel lead">
       <h2><span class="tk-gk">KNL-201</span><span id="cost-title">Cost in tokens</span></h2>
       <div class="seg tabs" role="tablist" aria-label="Measure">
-        <button type="button" role="tab" data-metric="cum" aria-selected="true">Cost in tokens</button>
-        <button type="button" role="tab" data-metric="t">Tokens per release</button>
-        <button type="button" role="tab" data-metric="c">Spend per release</button>
-        <button type="button" role="tab" data-metric="m">Agent clock time</button>
-        <button type="button" role="tab" data-metric="ca">Agent CPU</button>
-        <button type="button" role="tab" data-metric="b">Build clock time</button>
+        <button type="button" role="tab" data-metric="cum" aria-selected="true">Tokens</button>
+        <button type="button" role="tab" data-metric="c">Spend</button>
+        <button type="button" role="tab" data-metric="m">Agent time</button>
+        <button type="button" role="tab" data-metric="b">Build time</button>
         <button type="button" role="tab" data-metric="cb">Build CPU</button>
-        <button type="button" role="tab" data-metric="cs">Tests CPU</button>
         <button type="button" role="tab" data-metric="loc">Code lines</button>
-        <button type="button" role="tab" data-metric="ch">Lines changed</button>
-        <button type="button" role="tab" data-metric="mem">Service MiB</button>
-        <button type="button" role="tab" data-metric="p99">p99 ms</button>
-      </div>
-      <div class="opts" id="cost-opts">
-        <div class="seg" role="tablist" aria-label="Across">
-          <button type="button" role="tab" data-x="rel" aria-selected="true">By release</button>
-          <button type="button" role="tab" data-x="time">By agent time</button>
-        </div>
-        <div class="seg" role="tablist" aria-label="Scale">
-          <button type="button" role="tab" data-scale="log" aria-selected="true">Log</button>
-          <button type="button" role="tab" data-scale="lin">Linear</button>
-        </div>
+        <button type="button" role="tab" data-metric="p99">p99 latency</button>
       </div>
       <div id="cost-view">
         <p class="sub" id="cost-sub"></p>
@@ -107,8 +92,12 @@
     </div>
 
     <div class="panel">
-      <h2><span class="tk-gk">KNL-202</span>Every run, release by release</h2>
-      <div class="scroll"><div id="runs" class="board" role="table" aria-label="Every run, release by release"></div></div>
+      <div class="panel-head">
+        <h2><span class="tk-gk">KNL-202</span>One run, release by release</h2>
+        <label class="pick">Run<select id="f-run"></select></label>
+      </div>
+      <p class="sub" id="run-sum"></p>
+      <div class="scroll"><div id="runs" class="board" role="table" aria-label="The chosen run, release by release"></div></div>
       <ul class="legend">
         <li><span class="c first">✓</span>first try</li>
         <li><span class="c fixed">2</span>after fix rounds</li>
@@ -119,30 +108,12 @@
     </div>
 
     <div class="panel">
-      <h2><span class="tk-gk">KNL-203</span><span id="cpu-title">Compute per run</span></h2>
-      <p class="sub" id="cpu-sub"></p>
-      <p class="warn" id="cpu-warn"></p>
-      <div id="cpu" class="rank cpu" role="list"></div>
-      <ul class="legend cpu-key">
-        <li><span class="seg-k build"></span>graded builds</li>
-        <li><span class="seg-k agent"></span>agent's container: the harness and every build and test the agent ran</li>
-        <li><span class="seg-k svc"></span>service and database under tests and load</li>
-      </ul>
-      <p class="sub" id="cpu-note"></p>
-    </div>
-
-    <div class="panel">
-      <h2><span class="tk-gk">KNL-204</span>The work and the code</h2>
-      <p class="sub">Means over complete runs; hover a number for its range. Code numbers are from the workspace at the last release.</p>
+      <h2><span class="tk-gk">KNL-203</span>The numbers</h2>
+      <p class="sub">Mean of a complete run; hover a number for its range.</p>
       <div class="scroll"><table class="data" id="work"></table></div>
-      <div class="scroll"><table class="data" id="code"></table></div>
       <p class="sub" id="code-note"></p>
     </div>
 
-    <details class="panel tablev">
-      <summary>Table view</summary>
-      <div class="scroll"><table class="data" id="table"></table></div>
-    </details>
 {{if .Untested}}
     <p class="callout">There is support for {{len .Untested}} more harnesses ({{list .Untested}}), but the cost of running 3 runs per language per harness would be about ${{tens .RoundCost}} for each of them, so about ${{tens (times .RoundCost (len .Untested))}} for all of them. {{if .Combos}}Running every frontier model on every harness that can reach it is {{len .Combos}} combinations and about ${{tens .CombosCost}}. {{end}}I'm not rich enough for that. Please email <a href="mailto:l.kinde94@outlook.com">l.kinde94@outlook.com</a> with test runs, or to sponsor tokens.</p>
 {{if .Combos}}
