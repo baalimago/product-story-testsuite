@@ -421,7 +421,7 @@ function drawWork(es, V) {
 const R = D.rates || {cloud: {}, ci: {}};
 function drawCompute(es) {
   const box = $('cpu'), live = es.filter(e => e.done.length);
-  if (!live.length) { box.innerHTML = '<p class="empty">No complete runs match these filters.</p>'; $('cpu-sub').textContent = ''; $('cpu-note').textContent = ''; return; }
+  if (!live.length) { box.innerHTML = '<p class="empty">No complete runs match these filters.</p>'; $('cpu-title').textContent = 'Compute per run'; $('cpu-sub').textContent = ''; $('cpu-warn').textContent = ''; $('cpu-note').textContent = ''; return; }
   const m = (e, f) => mean(e.done.map(f));
   const A = R.agents || 100, N = (R.ci.builds || 0).toLocaleString('en');
   const rows = live.map(e => ({e, agent: m(e, r => r.cpu.agent), build: m(e, r => r.cpu.build), svc: m(e, r => r.cpu.svc),
@@ -433,7 +433,11 @@ function drawCompute(es) {
   const share = x => x.tokens ? 100 * x.usd / x.tokens : null;
   const shares = rows.map(share).filter(v => v !== null);
   const lo = Math.min(...shares), hi = Math.max(...shares);
-  $('cpu-title').textContent = rows.length > 1 && low.fleet > 0 ?
+  // a ranking is only named when the rows ran the same setups
+  const mix = mixNote(live);
+  $('cpu-warn').textContent = mix;
+  $('cpu-title').textContent = mix ? `Cores for ${A} agents, ${({lang: 'by language', model: 'by model', harness: 'by harness'})[S.group]}` :
+    rows.length > 1 && low.fleet > 0 ?
     `${A} ${shortLabel(top.e, es)} agents keep ${Math.round(top.fleet)} cores busy; ${shortLabel(low.e, es)} needs ${Math.round(low.fleet)}` :
     `${A} agents keep ${Math.round(top.fleet)} cores busy`;
   $('cpu-sub').textContent = `What developing costs in machines. A run's CPU, mostly compiling, spread over its wall time, times ${A} agents working at once. ` +

@@ -277,8 +277,8 @@ h2.tk-sec{font-family:var(--tf)!important}
 .cpu .part.agent,.seg-k.agent{opacity:.55}
 .cpu .part.svc,.seg-k.svc{opacity:.25}
 .seg-k{display:inline-block;width:22px;height:12px;border-radius:3px;background:var(--ink)}
-.lead .warn{margin:4px 0 8px;padding:8px 12px;border-left:3px solid var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent);font-size:14px;border-radius:3px}
-.lead .warn:empty{display:none}
+.lead .warn,.panel .warn{margin:4px 0 8px;padding:8px 12px;border-left:3px solid var(--warn);background:color-mix(in srgb,var(--warn) 10%,transparent);font-size:14px;border-radius:3px}
+.lead .warn:empty,.panel .warn:empty{display:none}
 .keys{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0 0;padding:0;list-style:none;font-size:13px;color:var(--muted)}
 .keys:empty{display:none}
 .keys li{display:flex;align-items:center;gap:6px}
