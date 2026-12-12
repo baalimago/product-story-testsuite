@@ -58,11 +58,11 @@
       <label>Model<select id="f-model"></select></label>
       <label>Harness version<select id="f-hv"></select></label>
       <label>Language<select id="f-lang"></select></label>
-      <label>Average over<select id="f-group">
-        <option value="">Nothing: one row per combination</option>
-        <option value="lang">Models and harnesses: one row per language</option>
-        <option value="model">Languages and harnesses: one row per model</option>
-        <option value="harness">Languages and models: one row per harness</option>
+      <label>Group<select id="f-group">
+        <option value="lang" selected>1 row per language</option>
+        <option value="model">1 row per model</option>
+        <option value="harness">1 row per harness</option>
+        <option value="">No grouping</option>
       </select></label>
       <output id="f-count" aria-live="polite"></output>
     </form>
@@ -80,7 +80,9 @@
         </div>
       </div>
       <p class="sub" id="cost-sub"></p>
+      <p class="warn" id="cost-warn"></p>
       <div class="fig lead" id="cost" role="img" aria-label="Tokens spent so far, release by release"></div>
+      <ul class="keys" id="cost-keys"></ul>
     </div>
 
     <div class="panel">
@@ -100,6 +102,7 @@
         </div>
       </div>
       <div class="fig tall" id="lines" role="img" aria-label="The chosen measure per release"></div>
+      <ul class="keys" id="lines-keys"></ul>
       <p class="sub" id="lines-note"></p>
     </div>
 

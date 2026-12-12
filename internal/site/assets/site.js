@@ -44,7 +44,7 @@ const runs = (D.runs || []).map(r => {
   return r;
 });
 const tracks = D.tracks || [];
-const S = {track: tracks.length ? tracks[0].key : '', model: '', hv: '', lang: '', metric: 't', order: 'cost', group: '', x: 'rel', log: true};
+const S = {track: tracks.length ? tracks[0].key : '', model: '', hv: '', lang: '', metric: 't', order: 'cost', group: 'lang', x: 'rel', log: true};
 
 // filters
 function fill(sel, opts, value) {
@@ -132,6 +132,39 @@ function tipAt(box, html, x, y) {
 }
 function hideTip(box) { const t = box.querySelector('.tip'); if (t) t.hidden = true; }
 
+// x labels: majors and the last on a narrow chart, never closer than 44px
+function xLabels(svg, vers, majors, x, yy, narrow) {
+  let prev = -1e9;
+  const want = i => !narrow || majors.has(i) || i === vers.length - 1;
+  vers.forEach((v, i) => {
+    if (!want(i)) return;
+    // the last release wins a tie with the one before it
+    if (x(i) - prev < 44) { if (i !== vers.length - 1) return; const last = svg.querySelector('text.xl:last-of-type'); if (last) last.remove(); }
+    const tx = el('text', {x: x(i), y: yy, 'text-anchor': 'middle', class: 'xl' + (majors.has(i) ? ' lab' : '')}, svg);
+    tx.textContent = v; prev = x(i);
+  });
+}
+// the key under a chart: names when the chart is too narrow to label
+// line ends, and which dash is which model when dashes are in use
+function keys(id, ss, name, val, narrow) {
+  const models = uniq(ss.map(s => s.e.model)), dashed = !S.group && models.length > 1;
+  const line = (c, d) => `<svg viewBox="0 0 26 8" aria-hidden="true"><line x1="1" x2="25" y1="4" y2="4" stroke="${c}" stroke-width="2.5" stroke-dasharray="${d}"/></svg>`;
+  let h = narrow ? [...ss].sort((a, b) => val(b) - val(a)).map(s => `<li><span class="sw s${s.e.sw}"></span><b>${esc(name(s))}</b>${esc(tok(val(s)))}</li>`).join('') : '';
+  if (dashed) h += models.map((m, k) => `<li>${line('var(--muted)', ['', '6 4', '2 3', '10 3 2 3'][k % 4])}${esc(modelName(m))}</li>`).join('');
+  $(id).innerHTML = h;
+}
+
+// Grouped rows are only comparable when each covers the same setups:
+// say which rows lack some, since a missing dear model flatters a row.
+function mixNote(es) {
+  if (!S.group || es.length < 2) return '';
+  const other = S.group === 'lang' ? r => modelName(r.model) + ' · ' + harnessName(r.harness) : S.group === 'model' ? r => langName(r.lang) + ' · ' + harnessName(r.harness) : r => langName(r.lang) + ' · ' + modelName(r.model);
+  const sets = es.map(e => new Set(e.runs.map(other))), all = uniq(sets.flatMap(x => [...x]));
+  const short = es.map((e, i) => ({e, miss: all.filter(k => !sets[i].has(k))})).filter(o => o.miss.length);
+  if (!short.length) return '';
+  return ' Not like for like, so no winner is named: ' + short.map(o => `${title(o.e)} has no runs on ${o.miss.join(', ')}`).join('; ') + '.';
+}
+
 // the lead chart: tokens spent so far, by release or by agent time
 function drawCost(es) {
   const box = $('cost'), t = tracks.find(t => t.key === S.track);
@@ -142,17 +175,21 @@ function drawCost(es) {
   const avg = (e, f) => vers.map((_, i) => { const xs = e.done.map(r => r[f][i]).filter(v => v !== null && v !== undefined); return xs.length ? mean(xs) : null; });
   const ss = es.filter(e => e.done.length).map(e => ({e, ys: avg(e, 'cum'), ms: avg(e, 'cumM')}))
     .map(s => ({...s, xs: byTime ? s.ms : s.ys.map((_, i) => i)})).filter(s => s.ys.some(v => v !== null));
-  if (!ss.length) { box.innerHTML = '<p class="empty">No complete runs match these filters.</p>'; $('cost-title').textContent = 'Cost in tokens'; $('cost-sub').textContent = ''; return; }
+  if (!ss.length) { box.innerHTML = '<p class="empty">No complete runs match these filters.</p>'; $('cost-title').textContent = 'Cost in tokens'; $('cost-sub').textContent = ''; $('cost-warn').textContent = ''; $('cost-keys').innerHTML = ''; return; }
   ss.forEach(s => { s.li = s.ys.map((v, i) => v === null ? -1 : i).filter(i => i >= 0).pop(); s.end = s.ys[s.li]; s.mins = s.ms[s.li]; });
   // the fewest tokens over the whole story, among those that got as far as anyone
   const far = Math.max(...ss.map(s => s.li));
   const best = ss.filter(s => s.li === far).sort((a, b) => a.end - b.end)[0];
   const worst = ss.filter(s => s.li === far).sort((a, b) => b.end - a.end)[0];
   const name = s => S.group ? title(s.e) : shortLabel(s.e, es);
-  $('cost-title').textContent = ss.length > 1 ? `${name(best)} spends the fewest tokens: ${tok(best.end)}` : `${name(best)}: ${tok(best.end)} tokens`;
+  const mix = mixNote(ss.map(s => s.e));
+  $('cost-warn').textContent = mix;
+  // a winner is only named when the rows ran the same setups
+  $('cost-title').textContent = mix ? `Cost in tokens, ${({lang: 'by language', model: 'by model', harness: 'by harness'})[S.group]}` :
+    ss.length > 1 ? `${name(best)} spends the fewest tokens: ${tok(best.end)}` : `${name(best)}: ${tok(best.end)} tokens`;
   $('cost-sub').textContent = (byTime ? 'Each dot is a release, at the agent minutes and tokens spent so far. Lower is cheaper, further left is faster.' :
     'Tokens through the meter so far, every fix round counted: input, output and cache. A steep step is a release that hurt.') +
-    (ss.length > 1 && worst !== best ? ` The dearest, ${name(worst)}, spends ${num(worst.end / best.end)}× as much.` : '');
+    (ss.length > 1 && worst !== best && !mix ? ` The dearest, ${name(worst)}, spends ${num(worst.end / best.end)}× as much.` : '');
   const narrow = W < 640;
   const labW = narrow ? 0 : Math.min(300, Math.max(...ss.map(s => name(s).length)) * 7.2 + 64);
   const m = {l: narrow ? 44 : 56, r: narrow ? 16 : labW + 36, t: 12, b: byTime ? 40 : 28};
@@ -180,22 +217,15 @@ function drawCost(es) {
     }
     el('text', {x: W - m.r, y: H - 4, 'text-anchor': 'end'}, svg).textContent = 'agent minutes so far →';
   } else {
-    vers.forEach((v, i) => {
-      if (majors.has(i) && i > 0) el('line', {x1: x(i), x2: x(i), y1: m.t, y2: H - m.b, stroke: 'var(--rule)', 'stroke-dasharray': '3 3'}, svg);
-      const lastClose = i === vers.length - 1 && majors.has(i - 1) && x(i) - x(i - 1) < 44;
-      if ((!narrow || majors.has(i) || i === vers.length - 1) && !(narrow && lastClose)) {
-        const tx = el('text', {x: x(i), y: H - m.b + 18, 'text-anchor': 'middle'}, svg);
-        tx.textContent = v;
-        if (majors.has(i)) tx.setAttribute('class', 'lab');
-      }
-    });
+    vers.forEach((v, i) => { if (majors.has(i) && i > 0) el('line', {x1: x(i), x2: x(i), y1: m.t, y2: H - m.b, stroke: 'var(--rule)', 'stroke-dasharray': '3 3'}, svg); });
+    xLabels(svg, vers, majors, x, H - m.b + 18, narrow);
   }
   const models = uniq(ss.map(s => s.e.model));
   // the cheapest is drawn last, so it sits on top
   ss.sort((a, b) => b.end - a.end).forEach(s => {
     const g = el('g', {class: 'ser'}, svg);
     s.g = g;
-    const c = `var(--s${s.e.sw})`, dash = ['', '6 4', '2 3', '10 3 2 3'][models.indexOf(s.e.model) % 4];
+    const c = `var(--s${s.e.sw})`, dash = S.group ? '' : ['', '6 4', '2 3', '10 3 2 3'][models.indexOf(s.e.model) % 4];
     let d = '', pen = false;
     s.ys.forEach((v, i) => {
       if (v === null || s.xs[i] === null) { pen = false; return; }
@@ -215,10 +245,11 @@ function drawCost(es) {
       const tx = el('text', {x: W - m.r + 34, y: o.yy + 4, class: 'lab'}, o.s.g);
       tx.textContent = name(o.s);
       el('text', {x: W - 2, y: o.yy + 4, 'text-anchor': 'end'}, o.s.g).textContent = tok(o.s.end);
-      el('path', {d: `M${x(o.s.xs[o.s.li]) + 6} ${y(o.s.end)}H${W - m.r + 6}C${W - m.r + 18} ${y(o.s.end)} ${W - m.r + 14} ${o.yy} ${W - m.r + 30} ${o.yy}`, fill: 'none', stroke: `var(--s${o.s.e.sw})`, 'stroke-width': 1.5, 'stroke-dasharray': byTime ? '1 4' : '', opacity: byTime ? .5 : .6}, o.s.g);
+      el('path', {d: `M${x(o.s.xs[o.s.li]) + 6} ${y(o.s.end)}H${W - m.r + 6}C${W - m.r + 18} ${y(o.s.end)} ${W - m.r + 14} ${o.yy} ${W - m.r + 30} ${o.yy}`, fill: 'none', stroke: `var(--s${o.s.e.sw})`, 'stroke-width': 1.5, opacity: byTime ? .35 : .6}, o.s.g);
     });
   }
   const cross = el('line', {y1: m.t, y2: H - m.b, stroke: 'var(--ink)', opacity: 0}, svg);
+  keys('cost-keys', ss, name, s => s.end, narrow);
   box.appendChild(svg);
   const focus = s => { svg.classList.toggle('focus', !!s); ss.forEach(o => o.g.classList.toggle('on', o === s)); };
   const row = (s, v, on) => `<div class="row${on ? ' on' : ''}"><span><span class="sw s${s.e.sw}"></span>${esc(name(s))}</span><span>${tok(v)}</span></div>`;
@@ -277,6 +308,7 @@ function drawLines(es) {
   box.innerHTML = '';
   if (!W || !t) return;
   const vers = t.versions, M = METRICS[S.metric];
+  $('lines-keys').innerHTML = '';
   $('lines-note').textContent = M.note || '';
   const ss = es.filter(e => e.done.length).map(e => ({e, vals: series(e, S.metric)})).filter(s => s.vals.some(v => v !== null));
   if (!ss.length && es.some(e => e.done.length)) { box.innerHTML = '<p class="empty">Not recorded for these runs: they were added without their workspace.</p>'; return; }
@@ -294,18 +326,11 @@ function drawLines(es) {
     el('text', {x: m.l - 8, y: y(v) + 4, 'text-anchor': 'end'}, svg).textContent = M.axis(v);
   }
   const majors = new Set(t.majors);
-  vers.forEach((v, i) => {
-    if (majors.has(i) && i > 0) el('line', {x1: x(i), x2: x(i), y1: m.t, y2: H - m.b, stroke: 'var(--rule)', 'stroke-dasharray': '3 3'}, svg);
-    const lastClose = i === vers.length - 1 && majors.has(i - 1) && x(i) - x(i - 1) < 44;
-    if ((!narrow || majors.has(i) || i === vers.length - 1) && !(narrow && lastClose)) {
-      const tx = el('text', {x: x(i), y: H - m.b + 18, 'text-anchor': 'middle'}, svg);
-      tx.textContent = v;
-      if (majors.has(i)) tx.setAttribute('class', 'lab');
-    }
-  });
+  vers.forEach((v, i) => { if (majors.has(i) && i > 0) el('line', {x1: x(i), x2: x(i), y1: m.t, y2: H - m.b, stroke: 'var(--rule)', 'stroke-dasharray': '3 3'}, svg); });
+  xLabels(svg, vers, majors, x, H - m.b + 18, narrow);
   const ends = [];
   ss.forEach(({e, vals}) => {
-    const c = `var(--s${e.sw})`, dash = ['', '6 4', '2 3', '10 3 2 3'][models.indexOf(e.model) % 4];
+    const c = `var(--s${e.sw})`, dash = S.group ? '' : ['', '6 4', '2 3', '10 3 2 3'][models.indexOf(e.model) % 4];
     let d = '', pen = false, last = -1;
     vals.forEach((v, i) => {
       if (v === null) { pen = false; return; }
@@ -319,6 +344,7 @@ function drawLines(es) {
   for (let i = 1; i < ends.length; i++) if (ends[i].yy - ends[i - 1].yy < 16) ends[i].yy = ends[i - 1].yy + 16;
   ends.forEach(o => { el('text', {x: W - m.r + 10, y: o.yy + 4, class: 'lab'}, svg).textContent = shortLabel(o.e, es); });
   const cross = el('line', {y1: m.t, y2: H - m.b, stroke: 'var(--ink)', opacity: 0}, svg);
+  keys('lines-keys', ss, s => shortLabel(s.e, es), () => 0, false);
   const hit = el('rect', {x: m.l - 10, y: 0, width: W - m.l - m.r + 20, height: H, fill: 'transparent'}, svg);
   box.appendChild(svg);
   const move = ev => {
