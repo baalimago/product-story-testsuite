@@ -68,8 +68,22 @@
     </form>
 
     <div class="panel lead">
-      <div class="panel-head">
-        <h2><span class="tk-gk">KNL-201</span><span id="cost-title">Cost in tokens</span></h2>
+      <h2><span class="tk-gk">KNL-201</span><span id="cost-title">Cost in tokens</span></h2>
+      <div class="seg tabs" role="tablist" aria-label="Measure">
+        <button type="button" role="tab" data-metric="cum" aria-selected="true">Cost in tokens</button>
+        <button type="button" role="tab" data-metric="t">Tokens per release</button>
+        <button type="button" role="tab" data-metric="c">Spend per release</button>
+        <button type="button" role="tab" data-metric="m">Agent clock time</button>
+        <button type="button" role="tab" data-metric="ca">Agent CPU</button>
+        <button type="button" role="tab" data-metric="b">Build clock time</button>
+        <button type="button" role="tab" data-metric="cb">Build CPU</button>
+        <button type="button" role="tab" data-metric="cs">Tests CPU</button>
+        <button type="button" role="tab" data-metric="loc">Code lines</button>
+        <button type="button" role="tab" data-metric="ch">Lines changed</button>
+        <button type="button" role="tab" data-metric="mem">Service MiB</button>
+        <button type="button" role="tab" data-metric="p99">p99 ms</button>
+      </div>
+      <div class="opts" id="cost-opts">
         <div class="seg" role="tablist" aria-label="Across">
           <button type="button" role="tab" data-x="rel" aria-selected="true">By release</button>
           <button type="button" role="tab" data-x="time">By agent time</button>
@@ -79,36 +93,21 @@
           <button type="button" role="tab" data-scale="lin">Linear</button>
         </div>
       </div>
-      <p class="sub" id="cost-sub"></p>
-      <p class="warn" id="cost-warn"></p>
-      <div class="fig lead" id="cost" role="img" aria-label="Tokens spent so far, release by release"></div>
-      <ul class="keys" id="cost-keys"></ul>
-    </div>
-
-    <div class="panel">
-      <div class="panel-head">
-        <h2><span class="tk-gk">KNL-202</span>Through the story</h2>
-        <div class="seg" role="tablist" aria-label="Measure">
-          <button type="button" role="tab" data-metric="t" aria-selected="true">Tokens per release</button>
-          <button type="button" role="tab" data-metric="c">Spend per release</button>
-          <button type="button" role="tab" data-metric="m">Agent clock time</button>
-          <button type="button" role="tab" data-metric="ca">Agent CPU</button>
-          <button type="button" role="tab" data-metric="b">Build clock time</button>
-          <button type="button" role="tab" data-metric="cb">Build CPU</button>
-          <button type="button" role="tab" data-metric="cs">Tests CPU</button>
-          <button type="button" role="tab" data-metric="loc">Code lines</button>
-          <button type="button" role="tab" data-metric="ch">Lines changed</button>
-          <button type="button" role="tab" data-metric="mem">Service MiB</button>
-          <button type="button" role="tab" data-metric="p99">p99 ms</button>
-        </div>
+      <div id="cost-view">
+        <p class="sub" id="cost-sub"></p>
+        <p class="warn" id="cost-warn"></p>
+        <div class="fig lead" id="cost" role="img" aria-label="Tokens spent so far, release by release"></div>
+        <ul class="keys" id="cost-keys"></ul>
       </div>
-      <div class="fig tall" id="lines" role="img" aria-label="The chosen measure per release"></div>
-      <ul class="keys" id="lines-keys"></ul>
-      <p class="sub" id="lines-note"></p>
+      <div id="lines-view" hidden>
+        <p class="sub" id="lines-note"></p>
+        <div class="fig lead" id="lines" role="img" aria-label="The chosen measure per release"></div>
+        <ul class="keys" id="lines-keys"></ul>
+      </div>
     </div>
 
     <div class="panel">
-      <h2><span class="tk-gk">KNL-203</span>Every run, release by release</h2>
+      <h2><span class="tk-gk">KNL-202</span>Every run, release by release</h2>
       <div class="scroll"><div id="runs" class="board" role="table" aria-label="Every run, release by release"></div></div>
       <ul class="legend">
         <li><span class="c first">✓</span>first try</li>
@@ -120,7 +119,7 @@
     </div>
 
     <div class="panel">
-      <h2><span class="tk-gk">KNL-204</span><span id="cpu-title">Compute per run</span></h2>
+      <h2><span class="tk-gk">KNL-203</span><span id="cpu-title">Compute per run</span></h2>
       <p class="sub" id="cpu-sub"></p>
       <p class="warn" id="cpu-warn"></p>
       <div id="cpu" class="rank cpu" role="list"></div>
@@ -133,7 +132,7 @@
     </div>
 
     <div class="panel">
-      <h2><span class="tk-gk">KNL-205</span>The work and the code</h2>
+      <h2><span class="tk-gk">KNL-204</span>The work and the code</h2>
       <p class="sub">Means over complete runs; hover a number for its range. Code numbers are from the workspace at the last release.</p>
       <div class="scroll"><table class="data" id="work"></table></div>
       <div class="scroll"><table class="data" id="code"></table></div>

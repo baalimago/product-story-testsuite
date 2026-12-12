@@ -286,3 +286,6 @@ h2.tk-sec{font-family:var(--tf)!important}
 .keys svg{width:26px;height:8px;flex:none}
 .rk .who .sw{width:22px;height:22px;border-radius:50%}
 @media(max-width:600px){.rk{grid-template-columns:22px minmax(0,1fr)}.rk .val{grid-column:2;text-align:left;white-space:normal}.rk .track2{grid-column:2}}
+.lead>h2{margin-bottom:10px}
+.opts{display:flex;flex-wrap:wrap;gap:8px 16px;justify-content:flex-end;margin:10px 0 4px}
+.opts[hidden],[hidden]{display:none!important}

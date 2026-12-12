@@ -45,7 +45,7 @@ const runs = (D.runs || []).map(r => {
   return r;
 });
 const tracks = D.tracks || [];
-const S = {track: tracks.length ? tracks[0].key : '', model: '', hv: '', lang: '', metric: 't', order: 'cost', group: 'lang', x: 'rel', log: true};
+const S = {track: tracks.length ? tracks[0].key : '', model: '', hv: '', lang: '', metric: 'cum', order: 'cost', group: 'lang', x: 'rel', log: true};
 
 // filters
 function fill(sel, opts, value) {
@@ -459,11 +459,23 @@ function drawTable(es, V) {
     }).join('') + '</tbody>';
 }
 
+// one chart, many measures: the running token cost has its own view
+function showTab() {
+  const cum = S.metric === 'cum';
+  $('cost-view').hidden = !cum; $('cost-opts').hidden = !cum; $('lines-view').hidden = cum;
+  const es = entriesOf(view());
+  if (cum) drawCost(es);
+  else {
+    const b = document.querySelector(`[data-metric="${S.metric}"]`);
+    $('cost-title').textContent = (b ? b.textContent : '') + ', release by release';
+    drawLines(es);
+  }
+}
 function render() {
   const rs = view(), es = entriesOf(rs);
   const t = tracks.find(t => t.key === S.track), V = t ? t.versions.length : 0;
   $('f-count').textContent = `${rs.length} run${rs.length === 1 ? '' : 's'}`;
-  drawCost(es); drawLines(es); drawRuns(es); drawCompute(es); drawWork(es, V); drawTable(es, V);
+  showTab(); drawRuns(es); drawCompute(es); drawWork(es, V); drawTable(es, V);
 }
 syncFilters();
 [['f-track', 'track'], ['f-model', 'model'], ['f-hv', 'hv'], ['f-lang', 'lang'], ['f-group', 'group']].forEach(([id, k]) => {
@@ -476,11 +488,11 @@ document.querySelectorAll('.seg').forEach(seg => seg.addEventListener('click', e
   if (b.dataset.x) { S.x = b.dataset.x; drawCost(entriesOf(view())); return; }
   if (b.dataset.scale) { S.log = b.dataset.scale === 'log'; drawCost(entriesOf(view())); return; }
   S.metric = b.dataset.metric;
-  drawLines(entriesOf(view()));
+  showTab();
 }));
 render();
 let pending = 0;
-const ro = new ResizeObserver(() => { cancelAnimationFrame(pending); pending = requestAnimationFrame(() => { const es = entriesOf(view()); drawCost(es); drawLines(es); }); });
+const ro = new ResizeObserver(() => { cancelAnimationFrame(pending); pending = requestAnimationFrame(showTab); });
 ro.observe($('cost')); ro.observe($('lines'));
 // Release cards are fixed so the track's sideways scroll never clips them.
 for (const li of document.querySelectorAll('.track li')) {
